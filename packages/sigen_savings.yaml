@@ -1,0 +1,305 @@
+# Sigenergy – besparing med egen energi (sol + batteri)
+#
+# Ersätter den gamla "Battery Charge Cost"-logiken i sigenery_misc.yaml (som bara räknade
+# laddkostnad när solen gav 0 W, och därför blev fel vid blandad laddning).
+#
+# Hur det fungerar (uppdateras var 10:e sekund):
+#
+# 1. Energiflödet fördelas PROPORTIONELLT. Källor: sol, nät, batteri (urladdning). Mottagare:
+#    huset, batteriet (laddning), export. Varje mottagare får samma mix av källorna.
+#    Exempel (bilden): sol 0,9, nät 2,35, hus 2,35, batteri laddar 0,9 kW
+#      -> andel sol 28 %, nät 72 %  -> huset får 0,65 kW sol + 1,70 kW nät,
+#                                       batteriet får 0,25 kW sol + 0,65 kW nät.
+#    Det går inte att fysiskt avgöra vilka elektroner som går vart, så den neutrala
+#    fördelningen används. Totalsumman över tid påverkas inte av valet.
+#
+# 2. Batteriet bokförs med genomsnittlig inköpskostnad (SEK/kWh, rullande medelvärde):
+#      - nätel in i batteriet kostar spotpris inkl. skatt/avgifter/moms (elpris_inkl_allt)
+#      - solel in i batteriet kostar 0 kr (egen energi)
+#      - när batteriet laddas ur "kostar" energin snittkostnaden; sparandet är
+#        (importpris just då) - (snittkostnad)
+#
+# 3. Sparandet = sol direkt till huset x importpris
+#              + batteri till huset x importpris - batteriets inköpskostnad för den energin
+#              + exportintäkt (sol/batteri som säljs)
+#
+# Förluster (omvandling, standby) tas från skillnaden mellan summa källor och summa
+# mottagare: vid laddning läggs de på batteriets kostnad, annars på husets förbrukning.
+#
+# Se dashboarden "Sparande" (dashboards/sigen_savings.json).
+
+input_number:
+  sigen_savings_seed_cost:
+    name: Sigen savings - startkostnad batteri
+    icon: mdi:battery-heart-variant
+    min: 0
+    max: 10
+    step: 0.05
+    mode: box
+    unit_of_measurement: "SEK/kWh"
+    # Används bara första gången (eller om sensorns värde förlorats): batteriets antagna
+    # snittkostnad per kWh vid start. Efter någon laddcykel har modellen rättat sig själv.
+    initial: 2.4
+
+  sigen_savings_total_restore:
+    name: Sigen savings - återställ total (SEK)
+    icon: mdi:backup-restore
+    min: 0
+    max: 100000
+    step: 0.00001
+    mode: box
+    unit_of_measurement: "SEK"
+    # Engångsjustering: ändra värdet till X så läggs X SEK till "Sigen Savings Total".
+    # Sätt sedan tillbaka till 0 (påverkar inte summan).
+    initial: 0
+
+template:
+  - trigger:
+      - trigger: time_pattern
+        seconds: "/10"
+      - trigger: state
+        entity_id: input_number.sigen_savings_total_restore
+    condition:
+      - condition: template
+        value_template: >
+          {{ has_value('sensor.sigen_plant_sigen_pv_power')
+             and has_value('sensor.sigen_plant_total_load_power')
+             and has_value('sensor.sigen_plant_battery_power')
+             and has_value('sensor.sigen_plant_grid_import_power')
+             and has_value('sensor.sigen_plant_grid_export_power')
+             and has_value('sensor.sigen_plant_battery_state_of_charge')
+             and has_value('sensor.sigen_plant_rated_energy_capacity')
+             and has_value('sensor.elpris_inkl_allt')
+             and has_value('sensor.elpris_inkl_natnytta') }}
+    action:
+      - variables:
+          # Alla tal formateras med '%.10f': små värden (< 0.0001) skrivs annars i
+          # exponentform (t.ex. 2.25e-05), som HA lämnar som text -> "float - str"-fel
+          # och hela 10 s-steget hoppas över (t.ex. när batteriet står still på några W).
+          # ---- tid sedan förra uppdateringen (h), begränsad till 1-60 s ----
+          last_s: >
+            {% set lr = states.sensor.sigen_savings_battery_inventory_cost.last_reported
+               if states.sensor.sigen_savings_battery_inventory_cost is not none else none %}
+            {{ '%.10f' | format((now() - lr).total_seconds() if lr is not none else 10) }}
+          # Vid manuell återställning (state-trigger) räknas inget energiflöde, bara justeringen
+          is_restore: "{{ trigger.platform == 'state' }}"
+          restore_add: >
+            {{ '%.10f' | format(trigger.to_state.state | float(0)
+               if is_restore and trigger.to_state.state | is_number else 0) }}
+          dt: "{{ '%.10f' | format(0 if is_restore else ([[last_s | float(10), 1] | max, 60] | min) / 3600) }}"
+          # ---- effekter (kW) ----
+          pv: "{% set v = states('sensor.sigen_plant_sigen_pv_power') | float(0) %}{{ '%.10f' | format([(v if v == v and (v | abs) < 100000 else 0), 0] | max) }}"
+          l: "{% set v = states('sensor.sigen_plant_total_load_power') | float(0) %}{{ '%.10f' | format([(v if v == v and (v | abs) < 100000 else 0), 0] | max) }}"
+          bp: "{% set v = states('sensor.sigen_plant_battery_power') | float(0) %}{{ '%.10f' | format(v if v == v and (v | abs) < 100000 else 0) }}"
+          b: "{{ '%.10f' | format(bp if bp > 0.05 else 0) }}"
+          d: "{{ '%.10f' | format(-bp if bp < 0 else 0) }}"
+          # Sigens import- och exportsensorer kan visa värden samtidigt (per fas / fladder kring noll),
+          # medan elmätaren nettar dem: använd nettot, annars räknas fantomexport och -import.
+          g_raw: "{% set v = states('sensor.sigen_plant_grid_import_power') | float(0) %}{{ '%.10f' | format([(v if v == v and (v | abs) < 100000 else 0), 0] | max) }}"
+          x_raw: "{% set v = states('sensor.sigen_plant_grid_export_power') | float(0) %}{{ '%.10f' | format([(v if v == v and (v | abs) < 100000 else 0), 0] | max) }}"
+          g: "{{ '%.10f' | format([g_raw - x_raw, 0] | max) }}"
+          x: "{{ '%.10f' | format([x_raw - g_raw, 0] | max) }}"
+          # ---- priser (SEK/kWh) ----
+          p_imp: "{% set v = states('sensor.elpris_inkl_allt') | float(0) %}{{ '%.10f' | format(v if v == v and (v | abs) < 100000 else 0) }}"
+          p_exp: "{% set v = states('sensor.elpris_inkl_natnytta') | float(0) %}{{ '%.10f' | format(v if v == v and (v | abs) < 100000 else 0) }}"
+          # ---- lagrad energi (kWh) ----
+          e_batt: >
+            {{ '%.10f' | format(states('sensor.sigen_plant_rated_energy_capacity') | float(0)
+               * states('sensor.sigen_plant_battery_state_of_charge') | float(0) / 100) }}
+          # ---- balans: källor = sol + nät + batteri, mottagare = hus + batteri + export ----
+          s_tot: "{{ '%.10f' | format(pv + g + d) }}"
+          k_tot: "{{ '%.10f' | format(l + b + x) }}"
+          waste: "{{ '%.10f' | format([s_tot - k_tot, 0] | max) }}"
+          scale: "{{ '%.10f' | format(([s_tot / k_tot, 1] | min) if k_tot > 0 else 1) }}"
+          k_house: "{{ '%.10f' | format((l + (waste if b == 0 else 0)) * scale) }}"
+          k_batt: "{{ '%.10f' | format((b + (waste if b > 0 else 0)) * scale) }}"
+          k_exp: "{{ '%.10f' | format(x * scale) }}"
+          f_pv: "{{ '%.10f' | format(pv / s_tot if s_tot > 0 else 0) }}"
+          f_g: "{{ '%.10f' | format(g / s_tot if s_tot > 0 else 0) }}"
+          f_b: "{{ '%.10f' | format(d / s_tot if s_tot > 0 else 0) }}"
+          # ---- flöden (kW) ----
+          pv_house: "{{ '%.10f' | format(f_pv * k_house) }}"
+          pv_batt: "{{ '%.10f' | format(f_pv * k_batt) }}"
+          pv_grid: "{{ '%.10f' | format(f_pv * k_exp) }}"
+          g_house: "{{ '%.10f' | format(f_g * k_house) }}"
+          g_batt: "{{ '%.10f' | format(f_g * k_batt) }}"
+          b_house: "{{ '%.10f' | format(f_b * k_house) }}"
+          b_grid: "{{ '%.10f' | format(f_b * k_exp) }}"
+          # ---- batteriets kostnadsbokföring (SEK) ----
+          c_prev: >
+            {% set v = states('sensor.sigen_savings_battery_inventory_cost') %}
+            {{ '%.10f' | format(v | float(0) if v | is_number else e_batt * (states('input_number.sigen_savings_seed_cost') | float(2.4))) }}
+          c_in: "{{ '%.10f' | format(g_batt * p_imp * dt) }}"
+          avg_cost: "{{ '%.10f' | format(c_prev / ([e_batt, 1] | max)) }}"
+          c_out: "{{ '%.10f' | format([avg_cost * d * dt, c_prev + c_in] | min) }}"
+          c_new: "{{ '%.10f' | format([c_prev + c_in - c_out, 0] | max) }}"
+          # ---- värden (SEK) för det här steget ----
+          v_pv: "{{ '%.10f' | format(pv_house * p_imp * dt) }}"
+          v_batt_gross: "{{ '%.10f' | format(b_house * p_imp * dt) }}"
+          v_batt_net: "{{ '%.10f' | format(v_batt_gross - c_out) }}"
+          v_export: "{{ '%.10f' | format(k_exp * p_exp * dt) }}"
+          # Alltid ett ändligt tal, annars blir state-mallen ett fel -> 'unknown' -> totalen nollas
+          v_total: >
+            {% set t = (v_pv + v_batt_net + v_export) | float(0) %}
+            {{ '%.10f' | format(t if t == t and (t | abs) < 100000 else 0) }}
+    sensor:
+      # ---------------- Energi (kWh) ----------------
+      - name: Sigen Savings PV to House
+        unique_id: sigen_savings_pv_to_house
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:solar-power
+        state: "{{ ((states('sensor.sigen_savings_pv_to_house') | float(0)) + ((pv_house * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings PV to Battery
+        unique_id: sigen_savings_pv_to_battery
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:battery-charging-high
+        state: "{{ ((states('sensor.sigen_savings_pv_to_battery') | float(0)) + ((pv_batt * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings PV to Grid
+        unique_id: sigen_savings_pv_to_grid
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:transmission-tower-import
+        state: "{{ ((states('sensor.sigen_savings_pv_to_grid') | float(0)) + ((pv_grid * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings Grid to House
+        unique_id: sigen_savings_grid_to_house
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:transmission-tower-export
+        state: "{{ ((states('sensor.sigen_savings_grid_to_house') | float(0)) + ((g_house * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings Grid to Battery
+        unique_id: sigen_savings_grid_to_battery
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:battery-charging
+        state: "{{ ((states('sensor.sigen_savings_grid_to_battery') | float(0)) + ((g_batt * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings Battery to House
+        unique_id: sigen_savings_battery_to_house
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:home-battery
+        state: "{{ ((states('sensor.sigen_savings_battery_to_house') | float(0)) + ((b_house * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings Battery to Grid
+        unique_id: sigen_savings_battery_to_grid
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        icon: mdi:transmission-tower-import
+        state: "{{ ((states('sensor.sigen_savings_battery_to_grid') | float(0)) + ((b_grid * dt) | float(0))) | round(5) }}"
+
+      # ---------------- Pengar (SEK) ----------------
+      - name: Sigen Savings Value PV Direct
+        unique_id: sigen_savings_value_pv_direct
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:solar-power
+        state: "{{ ((states('sensor.sigen_savings_value_pv_direct') | float(0)) + ((v_pv) | float(0))) | round(5) }}"
+      - name: Sigen Savings Value Battery Gross
+        unique_id: sigen_savings_value_battery_gross
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:home-battery
+        state: "{{ ((states('sensor.sigen_savings_value_battery_gross') | float(0)) + ((v_batt_gross) | float(0))) | round(5) }}"
+      - name: Sigen Savings Value Battery Net
+        unique_id: sigen_savings_value_battery_net
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:home-battery
+        state: "{{ ((states('sensor.sigen_savings_value_battery_net') | float(0)) + ((v_batt_net) | float(0))) | round(5) }}"
+      - name: Sigen Savings Export Revenue
+        unique_id: sigen_savings_export_revenue
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:cash-plus
+        state: "{{ ((states('sensor.sigen_savings_export_revenue') | float(0)) + ((v_export) | float(0))) | round(5) }}"
+      - name: Sigen Savings Grid Charge Cost
+        unique_id: sigen_savings_grid_charge_cost
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:battery-charging
+        state: "{{ ((states('sensor.sigen_savings_grid_charge_cost') | float(0)) + ((c_in) | float(0))) | round(5) }}"
+      - name: Sigen Savings Total
+        unique_id: sigen_savings_total
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:piggy-bank
+        state: "{{ ((states('sensor.sigen_savings_total') | float(0)) + (v_total | float(0)) + (restore_add | float(0))) | round(5) }}"
+      # Vad husets förbrukning hade kostat utan sol/batteri, och vad nätköpet faktiskt kostar
+      - name: Sigen Savings Baseline Cost
+        unique_id: sigen_savings_baseline_cost
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:home-lightning-bolt
+        state: "{{ ((states('sensor.sigen_savings_baseline_cost') | float(0)) + ((k_house * p_imp * dt) | float(0))) | round(5) }}"
+      - name: Sigen Savings Grid Purchase Cost
+        unique_id: sigen_savings_grid_purchase_cost
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        icon: mdi:transmission-tower-export
+        state: "{{ ((states('sensor.sigen_savings_grid_purchase_cost') | float(0)) + ((g * p_imp * dt) | float(0))) | round(5) }}"
+
+      # ---------------- Batteriets bokförda värde ----------------
+      # Inköpskostnad för energin som just nu ligger i batteriet (stateful, återställs vid omstart).
+      - name: Sigen Savings Battery Inventory Cost
+        unique_id: sigen_savings_battery_inventory_cost
+        unit_of_measurement: SEK
+        state_class: measurement
+        icon: mdi:battery-heart-variant
+        state: "{{ c_new | round(4) }}"
+
+      # ---------------- Just nu ----------------
+      - name: Sigen Savings Rate
+        unique_id: sigen_savings_rate
+        unit_of_measurement: "SEK/h"
+        state_class: measurement
+        icon: mdi:piggy-bank-outline
+        state: "{{ ((v_total / dt) | round(3)) if dt > 0 else 0 }}"
+        attributes:
+          pv_to_house_kw: "{{ pv_house | round(3) }}"
+          pv_to_battery_kw: "{{ pv_batt | round(3) }}"
+          pv_to_grid_kw: "{{ pv_grid | round(3) }}"
+          grid_to_house_kw: "{{ g_house | round(3) }}"
+          grid_to_battery_kw: "{{ g_batt | round(3) }}"
+          battery_to_house_kw: "{{ b_house | round(3) }}"
+          battery_to_grid_kw: "{{ b_grid | round(3) }}"
+          charge_from_grid_pct: >
+            {{ (100 * g_batt / (g_batt + pv_batt)) | round(0) if (g_batt + pv_batt) > 0.01 else none }}
+          battery_avg_cost: "{{ avg_cost | round(3) }}"
+          import_price: "{{ p_imp | round(3) }}"
+          export_price: "{{ p_exp | round(3) }}"
+
+  # ---- Härledda värden (vanliga template-sensorer) ----
+  - sensor:
+      - name: Sigen Savings Battery Stored Energy
+        unique_id: sigen_savings_battery_stored_energy
+        unit_of_measurement: kWh
+        device_class: energy_storage
+        state_class: measurement
+        availability: "{{ has_value('sensor.sigen_plant_rated_energy_capacity') and has_value('sensor.sigen_plant_battery_state_of_charge') }}"
+        state: >
+          {{ (states('sensor.sigen_plant_rated_energy_capacity') | float(0)
+              * states('sensor.sigen_plant_battery_state_of_charge') | float(0) / 100) | round(2) }}
+      - name: Sigen Savings Battery Avg Cost
+        unique_id: sigen_savings_battery_avg_cost
+        unit_of_measurement: "SEK/kWh"
+        state_class: measurement
+        icon: mdi:cash-multiple
+        availability: "{{ has_value('sensor.sigen_savings_battery_inventory_cost') and has_value('sensor.sigen_savings_battery_stored_energy') }}"
+        state: >
+          {{ (states('sensor.sigen_savings_battery_inventory_cost') | float(0)
+              / ([states('sensor.sigen_savings_battery_stored_energy') | float(0), 1] | max)) | round(3) }}

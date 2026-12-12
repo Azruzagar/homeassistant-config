@@ -1,0 +1,241 @@
+input_number:
+  elpris_paslag_ex_moms:
+    name: Elpris - påslag ex. moms
+    icon: mdi:cash-plus
+    min: 0
+    max: 300
+    step: 0.01
+    mode: box
+    unit_of_measurement: "öre/kWh"
+    # Summan av alla rörliga avgifter per kWh på Vattenfalls faktura, EXKL. moms (samma tal som i Sigenergy-appen):
+    # elöverföring + energiskatt + rörliga kostnader + fast påslag spot (+ elcertifikat om det finns).
+    # 2026 sep–nov: 35,60 + 36,00 + ~4,1 + 7,00 = ~82,7 öre. Uppdatera vid årsskiftet (överföring och energiskatt ändras).
+    # Ingen initial: värdet sparas mellan omstarter.
+
+template:
+  - sensor:
+      - name: "house_energy_cost_hourly_spot"
+        unique_id: house_energy_cost_hourly_spot
+        unit_of_measurement: "kr"
+        state: >
+          {{ states('sensor.sigen_hourly_house_energy_consumption') | float(0) * states('sensor.elpris_inkl_allt_2_dec') | float(0) }}
+
+      - name: "house_energy_cost_quarter-hourly_spot"
+        unique_id: house_energy_cost_quarter-hourly_spot
+        unit_of_measurement: "kr"
+        state: >
+          {{ states('sensor.sigen_quarter_hourly_house_energy_consumption') | float(0) * states('sensor.elpris_inkl_allt_2_dec') | float(0) }}
+
+      - name: "house_export_revenue_hourly_spot"
+        unique_id: house_export_revenue_hourly_spot
+        unit_of_measurement: "kr"
+        state: >
+          {{ states('sensor.sigen_hourly_export') | float(0) * states('sensor.elpris_inkl_natnytta') | float(0) }}
+
+      - name: Sigen House Power
+        unique_id: sigen_house_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: >-
+          {{
+            states('sensor.sigen_plant_plant_active_power') | float
+            - states('sensor.sigen_plant_grid_export_power') | float
+            if states('sensor.sigen_plant_plant_active_power') | float > 0
+            else 0
+          }}
+
+      - name: House Power
+        unique_id: house_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: >-
+          {{
+            states('sensor.sigen_house_power') | float(0)
+            + states('sensor.sigen_plant_grid_import_power') | float(0)
+          }}
+
+      - name: Sigen PV Power Corrected
+        unique_id: sigen_pv_power_corrected
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: >-
+          {{
+            states('sensor.sigen_plant_sigen_pv_power') | float
+            - 0.4 | float
+            if states('sensor.sigen_plant_sigen_pv_power') | float > 0.4
+            else 0
+          }}
+
+      # Köppris inkl. allt: (spot ex. moms + påslag ex. moms) × 1,25.
+      # sensor.nordpool är redan inkl. moms (öre/kWh), så bara påslaget ska momsbeläggas här.
+      - name: elpris_inkl_allt
+        unique_id: elpris_inkl_allt
+        unit_of_measurement: "SEK/kWh"
+        availability: >
+          {{ has_value('sensor.nordpool') and has_value('input_number.elpris_paslag_ex_moms')
+             and states('input_number.elpris_paslag_ex_moms') | float(0) > 0 }}
+        state: >
+          {% set spot_inkl_moms = states('sensor.nordpool') | float(0) %}
+          {% set paslag_ex_moms = states('input_number.elpris_paslag_ex_moms') | float(0) %}
+          {{ ((spot_inkl_moms + paslag_ex_moms * 1.25) / 100) | round(4) }}
+
+      - name: elpris_inkl_allt_2_dec
+        unique_id: elpris_inkl_allt_2_dec
+        unit_of_measurement: "SEK/kWh"
+        availability: "{{ has_value('sensor.elpris_inkl_allt') }}"
+        state: >
+          {{ (states('sensor.elpris_inkl_allt')) | float(0) | round (2) }}
+
+      - name: elpris_inkl_natnytta
+        unit_of_measurement: "SEK/kWh"
+        availability: "{{ has_value('sensor.nordpool_ex_moms') }}"
+        state: >
+          {% set elpris_nordpool_ex = states('sensor.nordpool_ex_moms') | float(0) %}
+          {# 0,104 SEK/kWh = nätnytta 10,40 öre (2026, enligt elhandlaren) #}
+          {{ (elpris_nordpool_ex + 0.104) }}
+
+      - name: elpris_salj_ink_60_oring
+        unit_of_measurement: "SEK/kWh"
+        availability: "{{ has_value('sensor.nordpool_ex_moms') }}"
+        state: >
+          {% set elpris_nordpool_60 = states('sensor.nordpool_ex_moms') | float(0) %}
+          {{ (elpris_nordpool_60 + 0.732) }}
+
+      - name: "Sigen Startup Time - Formated"
+        availability: "{{ has_value('sensor.sigen_inverter_startup_time') }}"
+        state: "{{ as_local(as_datetime(states('sensor.sigen_inverter_startup_time'))).isoformat() }}"
+
+      - name: "Sigen Shutdown Time - Formated"
+        availability: "{{ has_value('sensor.sigen_inverter_shutdown_time') }}"
+        state: "{{ as_local(as_datetime(states('sensor.sigen_inverter_shutdown_time'))).isoformat() }}"
+
+      - name: "Sigen Battery Power (Flipped)"
+        unique_id: sigen_battery_power_flipped
+        unit_of_measurement: "kW"
+        device_class: power
+        state_class: measurement
+        state: >
+          {% set p = states('sensor.sigen_plant_battery_power') | float(0) %}
+          {{ -1 * p }}
+
+sensor:
+  - platform: integration
+    name: Sigen Accumulated home energy consumption
+    unique_id: sigen_accumulated_home_energy_consumption
+    source: sensor.sigen_house_power
+    round: 2
+    max_sub_interval:
+      seconds: 5
+
+  - platform: integration
+    name: Sigen Accumulated home energy consumption - Left
+    unique_id: sigen_accumulated_home_energy_consumption_left
+    source: sensor.sigen_house_power
+    round: 3
+    method: left
+
+  - platform: integration
+    name: Sigen Accumulated Plant PV energy production
+    unique_id: sigen_accumulated_plant_pv_energy_production
+    source: sensor.sigen_plant_sigen_pv_power
+    method: left
+    round: 2
+    max_sub_interval:
+      seconds: 0
+
+  - platform: integration
+    name: Sigen Accumulated Battery charge
+    unique_id: sigen_accumulated_battery_charge
+    source: sensor.sigen_plant_daily_battery_charge_energy
+    method: trapezoidal
+    round: 2
+    max_sub_interval:
+      seconds: 5
+
+utility_meter:
+  sigen_hourly_house_consumption:
+    name: Sigen Hourly house Energy consumption
+    unique_id: sigen_hourly_house_energy_consumption
+    source: sensor.sigen_accumulated_home_energy_consumption
+    cycle: hourly
+
+  sigen_quarter_hourly_house_consumption:
+    name: Sigen Quarter Hourly house Energy consumption
+    unique_id: sigen_quarter_hourly_house_energy_consumption
+    source: sensor.sigen_accumulated_home_energy_consumption
+    cycle: quarter-hourly
+
+  sigen_hourly_house_consumption_test:
+    name: Sigen Hourly house Energy consumption - Test
+    unique_id: sigen_hourly_house_energy_consumption_test
+    source: sensor.sigen_accumulated_home_energy_consumption_left
+    cycle: hourly
+
+  home_energy_cost_hourly_spot_2:
+    name: Cost Saving Hourly 2
+    unique_id: home_energy_cost_hourly_spot_2
+    source: sensor.house_energy_cost_quarter_hourly_spot
+    cycle: hourly
+
+  home_energy_cost_daily_spot:
+    name: Cost Saving Daily
+    unique_id: home_energy_cost_daily_spot
+    source: sensor.house_energy_cost_hourly_spot
+    cycle: daily
+
+  home_energy_cost_daily_spot_2:
+    name: Cost Saving Daily 2
+    unique_id: home_energy_cost_daily_spot_2
+    source: sensor.cost_saving_hourly_2
+    cycle: daily
+
+  home_energy_cost_monthly_spot:
+    name: Cost Saving Monthy
+    unique_id: home_energy_cost_monthly_spot
+    source: sensor.cost_saving_daily
+    cycle: monthly
+
+  home_energy_cost_monthly_spot_2:
+    name: Cost Saving Monthy 2
+    unique_id: home_energy_cost_monthly_spot_2
+    source: sensor.cost_saving_daily_2_2
+    cycle: monthly
+
+  sigen_daily_plant_pv_energy_production:
+    name: Sigen Daily Plant PV Energy production
+    unique_id: sigen_daily_plant_pv_energy_production
+    source: sensor.sigen_accumulated_plant_pv_energy_production
+    cycle: daily
+
+  sigen_hourly_battery_charge_energy:
+    name: Sigen Hourly Battery Charge Energy
+    unique_id: sigen_hourly_battery_charge_energy
+    source: sensor.sigen_plant_daily_battery_charge_energy
+    cycle: hourly
+
+  sigen_quarter_hourly_battery_charge_energy:
+    name: Sigen Quarter Hourly Battery Charge Energy
+    unique_id: sigen_quarter_hourly_battery_charge_energy
+    source: sensor.sigen_plant_daily_battery_charge_energy
+    cycle: quarter-hourly
+
+  sigen_hourly_export:
+    name: Sigen Hourly Export
+    unique_id: sigen_hourly_export
+    source: sensor.cumulative_active_export
+    cycle: hourly
+
+  house_export_revenue_daily:
+    name: House Export Revenue Daily
+    unique_id: house_export_revenue_daily
+    source: sensor.house_export_revenue_hourly_spot
+    cycle: daily
+
+  house_export_revenue_monthly:
+    name: House Export Revenue Monthy
+    unique_id: house_export_revenue_monthly
+    source: sensor.house_export_revenue_daily
+    cycle: monthly

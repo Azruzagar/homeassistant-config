@@ -1,0 +1,110 @@
+# Replaces the HACS Nord Pool sensors with the built-in Nord Pool integration,
+# keeping the old entity IDs and the attributes that dashboards rely on
+# (today, tomorrow, raw_today, raw_tomorrow, tomorrow_valid, average, min, max, current_price).
+#
+# Place in: /config/templates/nordpool.yaml   (picked up by `template: !include_dir_merge_list templates/`)
+#
+# BEFORE USE: replace CONFIG_ENTRY_ID below with the entry ID of the built-in Nord Pool integration
+# (Developer Tools -> Actions -> nordpool.get_price_indices_for_date -> pick the entry -> "Go to YAML mode").
+#
+# Built-in prices are SEK/MWh, excluding VAT:
+#   sensor.nordpool          = öre/kWh incl. 25 % VAT  -> price / 10 * 1.25   (old HACS: SE3, SEK, VAT 25 %, öre)
+#   sensor.nordpool_ex_moms  = SEK/kWh excl. VAT       -> price / 1000         (old HACS: SE3, SEK, VAT 0 %)
+
+- trigger:
+    - trigger: time_pattern
+      minutes: "/15"
+      seconds: 5
+    - trigger: homeassistant
+      event: start
+    - trigger: event
+      event_type: event_template_reloaded
+  action:
+    - action: nordpool.get_price_indices_for_date
+      continue_on_error: true
+      data:
+        config_entry: 01M7YWVM40BC73GYW67N395PBB
+        date: "{{ now().date() }}"
+        areas: SE3
+        currency: SEK
+        resolution: 15
+      response_variable: np_today
+    # Tomorrow's prices are published ~13:00 and asking earlier returns an error.
+    # Before 13:00 this asks for today instead (result ignored below), so it never errors
+    # and no if/then is needed (response variables set inside if/then may not reach the sensors).
+    - action: nordpool.get_price_indices_for_date
+      continue_on_error: true
+      data:
+        config_entry: 01M7YWVM40BC73GYW67N395PBB
+        date: "{{ now().date() + timedelta(days=1) if now().hour >= 13 else now().date() }}"
+        areas: SE3
+        currency: SEK
+        resolution: 15
+      response_variable: np_tomorrow
+    - variables:
+        # Raw lists of {start, end, price(SEK/MWh)}; empty if the call failed or it's before 13:00.
+        t_raw: "{{ np_today['SE3'] if np_today is defined and np_today is mapping and 'SE3' in np_today else [] }}"
+        m_raw: >
+          {{ np_tomorrow['SE3'] if now().hour >= 13 and np_tomorrow is defined and np_tomorrow is mapping and 'SE3' in np_tomorrow else [] }}
+        # Current 15-min price in SEK/MWh (none if not found).
+        cur_mwh: >
+          {% set n = now() %}
+          {% set ns = namespace(v=none) %}
+          {% for p in t_raw %}
+            {% if as_datetime(p.start) <= n < as_datetime(p.end) %}{% set ns.v = p.price %}{% endif %}
+          {% endfor %}
+          {{ ns.v }}
+  sensor:
+    # ---------- öre/kWh incl. VAT ----------
+    - name: nordpool
+      unique_id: builtin_nordpool_se3_ore_inkl_moms
+      unit_of_measurement: "Öre/kWh"
+      device_class: monetary
+      state_class: total
+      icon: mdi:flash
+      availability: "{{ (t_raw | default([])) | count > 0 }}"
+      state: "{{ (cur_mwh * 0.125) | round(3) if cur_mwh is defined and cur_mwh is number else none }}"
+      attributes:
+        current_price: "{{ (cur_mwh * 0.125) | round(3) if cur_mwh is defined and cur_mwh is number else none }}"
+        today: "{{ (t_raw | default([])) | map(attribute='price') | map('multiply', 0.125) | map('round', 3) | list }}"
+        tomorrow: "{{ (m_raw | default([])) | map(attribute='price') | map('multiply', 0.125) | map('round', 3) | list }}"
+        tomorrow_valid: "{{ (m_raw | default([])) | count > 0 }}"
+        # 'end' is omitted on purpose: keeps attributes under the recorder's 16 KB limit
+        # (otherwise unit/state_class aren't stored and long-term statistics stop).
+        raw_today: >
+          [{% for p in (t_raw | default([])) %}{'start': '{{ as_local(as_datetime(p.start)).isoformat() }}', 'value': {{ (p.price * 0.125) | round(3) }}}{{ ',' if not loop.last }}{% endfor %}]
+        raw_tomorrow: >
+          [{% for p in (m_raw | default([])) %}{'start': '{{ as_local(as_datetime(p.start)).isoformat() }}', 'value': {{ (p.price * 0.125) | round(3) }}}{{ ',' if not loop.last }}{% endfor %}]
+        average: "{{ ((t_raw | default([])) | map(attribute='price') | average * 0.125) | round(3) if (t_raw | default([])) else none }}"
+        min: "{{ ((t_raw | default([])) | map(attribute='price') | min * 0.125) | round(3) if (t_raw | default([])) else none }}"
+        max: "{{ ((t_raw | default([])) | map(attribute='price') | max * 0.125) | round(3) if (t_raw | default([])) else none }}"
+        unit: kWh
+        currency: SEK
+        region: SE3
+        price_in_cents: "true"
+
+    # ---------- SEK/kWh excl. VAT ----------
+    - name: nordpool_ex_moms
+      unique_id: builtin_nordpool_se3_sek_ex_moms
+      unit_of_measurement: "SEK/kWh"
+      device_class: monetary
+      state_class: total
+      icon: mdi:flash
+      availability: "{{ (t_raw | default([])) | count > 0 }}"
+      state: "{{ (cur_mwh * 0.001) | round(2) if cur_mwh is defined and cur_mwh is number else none }}"
+      attributes:
+        current_price: "{{ (cur_mwh * 0.001) | round(2) if cur_mwh is defined and cur_mwh is number else none }}"
+        today: "{{ (t_raw | default([])) | map(attribute='price') | map('multiply', 0.001) | map('round', 2) | list }}"
+        tomorrow: "{{ (m_raw | default([])) | map(attribute='price') | map('multiply', 0.001) | map('round', 2) | list }}"
+        tomorrow_valid: "{{ (m_raw | default([])) | count > 0 }}"
+        raw_today: >
+          [{% for p in (t_raw | default([])) %}{'start': '{{ as_local(as_datetime(p.start)).isoformat() }}', 'value': {{ (p.price * 0.001) | round(2) }}}{{ ',' if not loop.last }}{% endfor %}]
+        raw_tomorrow: >
+          [{% for p in (m_raw | default([])) %}{'start': '{{ as_local(as_datetime(p.start)).isoformat() }}', 'value': {{ (p.price * 0.001) | round(2) }}}{{ ',' if not loop.last }}{% endfor %}]
+        average: "{{ ((t_raw | default([])) | map(attribute='price') | average * 0.001) | round(3) if (t_raw | default([])) else none }}"
+        min: "{{ ((t_raw | default([])) | map(attribute='price') | min * 0.001) | round(2) if (t_raw | default([])) else none }}"
+        max: "{{ ((t_raw | default([])) | map(attribute='price') | max * 0.001) | round(2) if (t_raw | default([])) else none }}"
+        unit: kWh
+        currency: SEK
+        region: SE3
+        price_in_cents: "false"

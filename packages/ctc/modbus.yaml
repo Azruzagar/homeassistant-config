@@ -1,0 +1,659 @@
+modbus:
+  - name: ctc
+    type: tcp
+    host: 192.168.1.57
+    port: 502
+
+    sensors: ## Ordered by modbus address
+      - name: CTC Hotwater Mode
+        slave: 1
+        address: 61500
+        scan_interval: 300
+        unique_id: 3c4474d4-6ac9-432a-bb15-3d98cdc27ebe
+        # 0=economy 1=normal 2=comfort 3=customized
+
+      - name: CTC Extra Hotwater Timer
+        slave: 1
+        address: 61503
+        scan_interval: 300
+        unique_id: 576d65cc-e790-4698-8cdd-7b30289bfde9
+        device_class: duration
+        unit_of_measurement: h
+        scale: .5
+        precision: 1
+
+      - name: CTC Max Time Heating
+        # Max minutes on heating before switching to hot water if that is needed
+        slave: 1
+        address: 61504
+        scan_interval: 3600
+        unique_id: ctc_max_time_heating
+        device_class: duration
+        unit_of_measurement: min
+
+      - name: CTC Max Time Hotwater
+        # Max minutes on hot water before switching back to heating
+        slave: 1
+        address: 61505
+        scan_interval: 3600
+        unique_id: ctc_max_time_hotwater
+        device_class: duration
+        unit_of_measurement: min
+
+      - name: CTC Vacation Days
+        slave: 1
+        address: 61508
+        scan_interval: 300
+        unique_id: aad6c32f-8d70-47a2-a5a3-f8c53df01832
+
+      - name: CTC Inclination
+        slave: 1
+        address: 61513
+        scan_interval: 300
+        unique_id: aad6c32f-8d70-47a2-a5a3-f8c53df01835
+        scale: .1
+
+      - name: CTC Heating Curve Adjustment
+        # Parallel shift of heating curve HS1 (signed). Written by number.ctc_heating_curve_adjustment
+        slave: 1
+        address: 61517
+        scan_interval: 300
+        unique_id: ctc_heating_curve_adjustment
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC HP Blocked
+        slave: 1
+        address: 61521
+        scan_interval: 300
+        unique_id: 53708adc-ab04-4202-b595-dca56af63ad4
+        # 0=blocked, 1=allowed
+
+      - name: CTC Primary Flow Temperature Max
+        slave: 1
+        address: 61534
+        scan_interval: 3600
+        unique_id: 6d04d4cd-3892-47a7-88a5-18fa41399092
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Primary Flow Temperature Min
+        slave: 1
+        address: 61538
+        scan_interval: 3600
+        unique_id: 4b914185-32c3-4359-861d-e119ad8a1c6c
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heating System mode
+        slave: 1
+        address: 61542
+        scan_interval: 300
+        unique_id: 3ffc4441-d8b0-45dc-9a8e-6ef4506e7bf6
+        # 0=auto 1=on 2=off
+
+      - name: CTC Heating Off Outdoor Temperature
+        # Summer mode (heating mode Auto): heating turns off above this outdoor temp
+        slave: 1
+        address: 61546
+        scan_interval: 3600
+        unique_id: ctc_heating_off_outdoor_temperature
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heating Off Delay
+        # Minutes above the limit before heating turns off
+        slave: 1
+        address: 61550
+        scan_interval: 3600
+        unique_id: ctc_heating_off_delay
+        device_class: duration
+        unit_of_measurement: min
+
+      - name: CTC Start Degree Minutes
+        # Compressor starts when degree minutes fall below this (signed, factor 1)
+        slave: 1
+        address: 61571
+        scan_interval: 3600
+        unique_id: ctc_start_degree_minutes
+        unit_of_measurement: DM
+
+      - name: CTC Max RPS
+        # Heat pump A1 max compressor speed
+        slave: 1
+        address: 61572
+        scan_interval: 3600
+        unique_id: ctc_max_rps
+        unit_of_measurement: rps
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Lower Power Max
+        slave: 1
+        address: 61590
+        scan_interval: 30
+        unique_id: f34bcdf9-96ec-4f82-8010-6cf374f3c096
+        device_class: power
+        unit_of_measurement: kW
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Upper Power Max
+        slave: 1
+        address: 61591
+        scan_interval: 3600
+        unique_id: 85901d50-9160-486f-ae2c-909b9d4da4a8
+        device_class: power
+        unit_of_measurement: kW
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Lower Immersion Min Temperature
+        # Temperature when the lower immersion heater kicks in to produce DHW.
+        slave: 1
+        address: 61633
+        scan_interval: 30
+        unique_id: b1e46e82-4f40-4980-bc5e-89e7ccc8154a
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Upper Immersion Min Temperature
+        # Temperature when the upper immersion heater kicks in to produce DHW.
+        slave: 1
+        address: 61634
+        scan_interval: 30
+        unique_id: 901e0958-c69d-4909-9218-cb040a6bd3cc
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Upper Immersion Add Heat Temperature
+        # Max temperature when reaching high temp after mixing valve time delay
+        slave: 1
+        address: 61635
+        scan_interval: 300
+        unique_id: e3792fd2-54f9-476b-ac79-469e28a85fb8
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+
+      - name: CTC Boiler Extra Hotwater Temperature
+        slave: 1
+        address: 61636
+        scan_interval: 300
+        unique_id: 8f5b2db9-93a2-4553-860d-616523f86063
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+
+      - name: CTC Hotwater Charge Start Capacity
+        # Hot water charging starts when capacity falls below this
+        slave: 1
+        address: 61653
+        scan_interval: 3600
+        unique_id: ctc_hotwater_charge_start_capacity
+        unit_of_measurement: "%"
+        scale: .1
+        precision: 0
+
+      - name: CTC Hotwater Charge Start Temperature
+        # ... or when the lower tank sensor falls below this
+        slave: 1
+        address: 61654
+        scan_interval: 3600
+        unique_id: ctc_hotwater_charge_start_temperature
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Outdoor Temperature
+        slave: 1
+        address: 62000
+        scan_interval: 300
+        unique_id: c466c124-283f-4e85-8835-b58a082ccf4a
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+
+      - name: CTC Hotwater Stop Temperature
+        # Hot water charging stops at this tank temperature (depends on hot water mode)
+        slave: 1
+        address: 62001
+        scan_interval: 300
+        unique_id: ctc_hotwater_stop_temperature
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Status
+        slave: 1
+        address: 62005
+        scan_interval: 300
+        unique_id: e9bf6572-9492-4640-95bc-227d5a015d81
+
+      - name: CTC Primary Flow Temperature Setpoint
+        slave: 1
+        address: 62007
+        scan_interval: 300
+        unique_id: b25ef358-72d9-4ceb-8e5d-eedc2c4170ac
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Primary Flow Temperature
+        slave: 1
+        address: 62011
+        scan_interval: 30
+        unique_id: 86c0abf3-9a38-4fd2-a60a-4fe9419658ad
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Return Flow Temperature
+        slave: 1
+        address: 62015
+        scan_interval: 30
+        unique_id: 85c864e4-0995-49aa-8d7c-93753132f34c
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+        # Pump reports -9999 (no valid value) while charging hot water -> unavailable, not -999.9
+        nan_value: -9999
+
+      - name: CTC Heat Pump Status
+        slave: 1
+        address: 62017
+        scan_interval: 30
+        unique_id: 5e53fd23-65d8-4192-ad6d-7cea1a2ca2ad
+
+      - name: CTC Heat Pump Return Temperature
+        slave: 1
+        address: 62027 # A1 "HP in"
+        scan_interval: 30
+        unique_id: a6f4a59a-71eb-4857-a99b-eada3b1ef3e0
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Flow Temperature
+        slave: 1
+        address: 62037 # A1 "HP out" (was 62027 = HP in, i.e. swapped with return)
+        scan_interval: 30
+        unique_id: fdbea6ad-8e06-4e04-9fcc-70ad614908c2
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Discharge Temperature
+        slave: 1
+        address: 62047
+        scan_interval: 30
+        unique_id: 6bd42ece-8c37-49f4-9170-11e497ff033b
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Suction Gas Temperature
+        slave: 1
+        address: 62057
+        scan_interval: 30
+        unique_id: a8f25153-a73d-4e94-ac53-567c97cb0b94
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump High Pressure
+        slave: 1
+        address: 62067
+        scan_interval: 30
+        unique_id: 6ed43603-8270-4407-9a51-dcbd58d4eff6
+        device_class: pressure
+        unit_of_measurement: bar
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Low Pressure
+        slave: 1
+        address: 62077
+        scan_interval: 30
+        unique_id: bf09b091-78bc-4552-ac94-50a10f762cff
+        device_class: pressure
+        unit_of_measurement: bar
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Brine Temperature In
+        slave: 1
+        address: 62087
+        scan_interval: 30
+        unique_id: 0c6c6fa9-6acb-4713-9deb-f73ac7c126d8
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Brine Temperature Out
+        slave: 1
+        address: 62097
+        scan_interval: 30
+        unique_id: c2981369-22fd-4880-bb4f-b0444019ded1
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Charge Pump
+        slave: 1
+        address: 62107
+        scan_interval: 300
+        unique_id: 59e56c4d-3b43-4386-896f-116199a95f39
+        unit_of_measurement: "%"
+        scale: .1
+
+      - name: CTC Brine Pump Status
+        slave: 1
+        address: 62117
+        scan_interval: 30
+        unique_id: 40f755be-b4e8-4ec8-87ba-072f3932e546
+        unit_of_measurement: "%"
+        scale: .1
+        precision: 0
+
+      - name: CTC Heat Pump Outdoor Temperature
+        slave: 1
+        address: 62147
+        scan_interval: 30
+        unique_id: fe95a468-17f5-4559-bdab-87baa500e01b
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Heat Pump Software Version
+        slave: 1
+        address: 62157
+        scan_interval: 86400
+        unique_id: ctc_heat_pump_software_version
+
+      - name: CTC Degree Minutes
+        # Heat deficit integral (signed). Verified: raw changes by 10x (flow - setpoint) per minute, so factor .1
+        slave: 1
+        address: 62167
+        scan_interval: 60
+        unique_id: ctc_degree_minutes
+        unit_of_measurement: DM
+        state_class: measurement
+        scale: .1
+        precision: 0
+
+      - name: CTC Immersion Heater Power
+        slave: 1
+        address: 62168
+        scan_interval: 10
+        unique_id: b67b214e-28ce-41ba-80b1-6580d3197609
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        scale: .1
+        precision: 1
+
+      - name: CTC Immersion Heater Power Lower
+        slave: 1
+        address: 62169
+        scan_interval: 30
+        unique_id: 0ff00975-5cf8-4b1f-a647-607744c376f6
+        device_class: power
+        unit_of_measurement: kW
+        scale: .1
+        precision: 1
+
+      - name: CTC Current L1
+        slave: 1
+        address: 62171
+        scan_interval: 30
+        unique_id: b57da456-1fbb-4ad5-b714-bf1ecd850d46
+        device_class: current
+        unit_of_measurement: A
+        scale: .1
+        precision: 1
+
+      - name: CTC Current L2
+        slave: 1
+        address: 62172
+        scan_interval: 30
+        unique_id: ec4793a6-8166-43df-98a8-5d0897c282f7
+        device_class: current
+        unit_of_measurement: A
+        scale: .1
+        precision: 1
+
+      - name: CTC Current L3
+        slave: 1
+        address: 62173
+        scan_interval: 30
+        unique_id: db0dc58c-9bf0-49ab-a4d3-d9d9ac403c91
+        device_class: current
+        unit_of_measurement: A
+        scale: .1
+        precision: 1
+
+      - name: CTC Total Operating Time
+        # 62186 LSB + 62187 MSB
+        slave: 1
+        address: 62186
+        scan_interval: 3600
+        unique_id: ctc_total_operating_time
+        data_type: uint32
+        swap: word
+        device_class: duration
+        unit_of_measurement: h
+        state_class: total_increasing
+
+      - name: CTC Immersion Heater Energy
+        slave: 1
+        address: 62191
+        scan_interval: 30
+        unique_id: bb6f5fc8-00f1-4746-ac4d-df0b4d0020a9
+        device_class: energy
+        state_class: total
+        unit_of_measurement: kWh
+        precision: 1
+
+      - name: CTC Compressor RPM
+        slave: 1
+        address: 62193
+        scan_interval: 60
+        unique_id: 59e56c4d-3b43-4386-896f-116199a55f39
+        # Compressor speed in revolutions per second (register: "Current RPS"), not %.
+        unit_of_measurement: rps
+        scale: .1
+        precision: 1
+
+      - name: CTC Compressor Operating Time
+        # 62214 LSB + 62215 MSB
+        slave: 1
+        address: 62214
+        scan_interval: 3600
+        unique_id: ctc_compressor_operating_time
+        data_type: uint32
+        swap: word
+        device_class: duration
+        unit_of_measurement: h
+        state_class: total_increasing
+
+      - name: CTC Compressor Runtime 24h
+        # Compressor 1 runtime the last 24 h in minutes (checked against HA history: 1385 vs 1388 min)
+        slave: 1
+        address: 62234
+        scan_interval: 300
+        unique_id: ctc_compressor_runtime_24h
+        device_class: duration
+        unit_of_measurement: min
+        state_class: measurement
+
+      - name: CTC Display Software Version
+        # 62244 = month*100+day, 62245 = year -> "626,2019"; formatted in templates
+        slave: 1
+        address: 62244
+        scan_interval: 86400
+        unique_id: ctc_display_software_version
+        count: 2
+        data_type: custom
+        structure: ">HH"
+
+      - name: CTC Heating System Status
+        slave: 1
+        address: 62246
+        scan_interval: 300
+        unique_id: 6dac43d6-daed-49ec-881f-f9b506e81a25
+
+      - name: CTC Boiler Lower Temperature Setpoint
+        slave: 1
+        address: 62274
+        scan_interval: 30
+        unique_id: 40f755be-b4e8-4ec8-87ba-0724f93da546
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Lower Temperature # 62275 Actual temperature DHW lower tank sensor
+        slave: 1
+        address: 62275
+        scan_interval: 30
+        unique_id: a03a355a-488e-40ff-a59f-382999f50576
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Boiler Upper Temperature
+        slave: 1
+        address: 62276
+        scan_interval: 30
+        unique_id: 40f755be-b4e8-4ec8-87ba-0724f932e496
+        device_class: temperature
+        unit_of_measurement: °C
+        scale: .1
+        precision: 1
+
+      - name: CTC Hotwater capacity
+        slave: 1
+        address: 62279
+        scan_interval: 30
+        unique_id: 40f755be-b4e8-4ec8-87ba-0724f9321246
+        unit_of_measurement: "%"
+        scale: .1
+        precision: 1
+        # Pump sometimes reports 9999 (no valid value) -> unavailable, not 999.9
+        nan_value: 9999
+
+      - name: CTC BMS Version
+        # 4000-4999 = GSi
+        slave: 1
+        address: 65000
+        scan_interval: 86400
+        unique_id: ctc_bms_version
+
+      - name: CTC Alarm Info Count
+        # Low byte = active alarms, high byte = active information texts (decoded in templates)
+        slave: 1
+        address: 65001
+        scan_interval: 30
+        unique_id: ctc_alarm_info_count
+
+      # Alarm text readout (see ctc_alarm_text.yaml). scan_interval 0 = never
+      # polled; script.ctc_read_alarm_texts updates these on demand. Each holds
+      # comma-separated register values (custom structure; state max 255 chars).
+      - name: CTC Alarm Bits 1
+        # 65010-65034: bit-coded alarm buffer, word i bit b = alarm reference i*16+b
+        slave: 1
+        address: 65010
+        scan_interval: 0
+        unique_id: ctc_alarm_bits_1
+        count: 25
+        data_type: custom
+        structure: ">25H"
+        precision: 0
+
+      - name: CTC Alarm Bits 2
+        # 65035-65059: continued, references 400-799
+        slave: 1
+        address: 65035
+        scan_interval: 0
+        unique_id: ctc_alarm_bits_2
+        count: 25
+        data_type: custom
+        structure: ">25H"
+        precision: 0
+
+      - name: CTC Info Bits
+        # 65060-65069: bit-coded info buffer, reference 10000 + i*16+b
+        slave: 1
+        address: 65060
+        scan_interval: 0
+        unique_id: ctc_info_bits
+        count: 10
+        data_type: custom
+        structure: ">10H"
+        precision: 0
+
+      - name: CTC Alarm Text Buffer
+        # 65101-65125: text for the reference last written to 65100.
+        # Two ASCII/Latin-1 chars per register, LOW byte first.
+        slave: 1
+        address: 65101
+        scan_interval: 0
+        unique_id: ctc_alarm_text_buffer
+        count: 25
+        data_type: custom
+        structure: ">25H"
+        precision: 0
+
+    switches:
+      - name: CTC EHW 1hr
+        slave: 1
+        address: 61503
+        command_on: 2 # scale: .5
+        command_off: 0
+        unique_id: 3edeac68-5aa0-40a1-a2e0-fb95291fc8c5
+      # Hot water mode Economy/Comfort switches removed: replaced by
+      # select.ctc_hot_water_mode in ctc_control.yaml.
+
+    climates:
+      - name: CTC GSi 12
+        slave: 1
+        address: 62203
+        target_temp_register: 61509
+        hvac_mode_register:
+          address: 61542
+          values:
+            state_auto: 0
+            state_heat: 1
+            state_off: 2
+        precision: 1
+        max_temp: 30
+        min_temp: 15
+        temp_step: 0.1
+        data_type: int16
+        scale: 0.1
+        offset: 0

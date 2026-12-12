@@ -1,0 +1,48 @@
+mqtt:
+  sensor:
+    - name: "Windspeed"
+      unique_id: 4462c869-7f14-4108-be40-0739f5b59dcc
+      state_topic: "outside/weather/"
+      icon: mdi:weather-windy
+      unit_of_measurement: "m/s"
+      value_template: "{{ value_json.windspeed | round(1) }}"
+    - name: "Windgust"
+      unique_id: 742dcc13-1fc0-4788-b948-49657467efc4
+      state_topic: "outside/weather/"
+      icon: mdi:weather-windy
+      unit_of_measurement: "m/s"
+      value_template: "{{ value_json.windgust | round(1) }}"
+    - name: "Temperaure Outdoor"
+      unique_id: a7cebc34-7964-4095-a994-8ab6c0b00e72
+      state_topic: "outside/weather/"
+      icon: mdi:thermometer-lines
+      unit_of_measurement: "°C"
+      value_template: "{{ value_json.temperature | round(1) }}"
+    - name: "rain"
+      unique_id: e292372d-a9e0-4616-93a6-6b4917d8c14d
+      state_topic: "outside/weather/"
+      icon: mdi:weather-rainy
+      unit_of_measurement: "mm"
+      state_class: measurement
+      value_template: "{{ value_json.rain | round(1) }}"
+      qos: 1
+    - name: "rain_cum_prior"
+      unique_id: 72b47318-64d4-4955-bb67-5c14bf34dd07
+      state_topic: "ha/cum_rain_prior"
+      unit_of_measurement: "mm"
+      value_template: "{{ value_json.day_1 }}"
+    - name: "rain_cum"
+      unique_id: e292372d-a9e0-4616-93a6-6b4917d8c14g
+      state_topic: "outside/weather/"
+      icon: mdi:weather-rainy
+      unit_of_measurement: "mm"
+      state_class: total_increasing
+      value_template: "{{ value_json.rain | round(1) }}"
+      qos: 1
+
+  #  - platform: mqtt
+  #    state_topic: "ha/sauna"
+  #    icon: mdi:thermometer-lines
+  #    name: 'Sauna'
+  #    unit_of_measurement: '°C'
+  #    qos: 1

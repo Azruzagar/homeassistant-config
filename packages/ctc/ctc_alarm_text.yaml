@@ -1,0 +1,118 @@
+# CTC GSi 12: read active alarm and info texts.
+# Procedure from the BMS document (verified 2026-11-21):
+#   1. 65010-65059 / 65060-65069: bit-coded buffers, word i bit b = reference
+#      i*16+b (alarms) or 10000+i*16+b (info).
+#   2. Write the reference to 65100 (FC16) to fill the text buffer.
+#   3. Read 65101-65125: two chars per register, LOW byte first, Latin-1,
+#      e.g. "[E063] Kommunik.fel reläkort" (language follows the display).
+# The only register written is 65100 (a text buffer selector).
+
+script:
+  ctc_read_alarm_texts:
+    alias: CTC Read Alarm Texts
+    description: >
+      Reads the active alarm/info references, fetches the text of each (max 10)
+      and publishes them to sensor.ctc_alarm_text.
+    mode: queued
+    max: 2
+    icon: mdi:alert-circle-outline
+    sequence:
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - sensor.ctc_alarm_bits_1
+            - sensor.ctc_alarm_bits_2
+            - sensor.ctc_info_bits
+      - delay: "00:00:02"
+      - variables:
+          refs: >
+            {% set ns = namespace(r=[]) %}
+            {% set bufs = [
+                 (states('sensor.ctc_alarm_bits_1') ~ ',' ~ states('sensor.ctc_alarm_bits_2'), 0),
+                 (states('sensor.ctc_info_bits'), 10000)] %}
+            {% for s, base in bufs %}
+              {% set words = s.split(',') %}
+              {% for i in range(words | count) %}
+                {% set w = words[i] | int(0) %}
+                {% for b in range(16) %}
+                  {% if w | bitwise_and(2 ** b) %}
+                    {% set ns.r = ns.r + [base + i * 16 + b] %}
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.r[:10] }}
+      - event: ctc_alarm_text_reset
+      - repeat:
+          for_each: "{{ refs }}"
+          sequence:
+            - action: modbus.write_register
+              data:
+                hub: ctc
+                slave: 1
+                address: 65100
+                value: "{{ [repeat.item] }}"  # list -> FC16, as the document specifies
+            - delay: "00:00:01"
+            - action: homeassistant.update_entity
+              target:
+                entity_id: sensor.ctc_alarm_text_buffer
+            - delay: "00:00:01"
+            - event: ctc_alarm_text
+              event_data:
+                ref: "{{ repeat.item }}"
+                text: >
+                  {% set ns = namespace(t='', done=false) %}
+                  {% for w in states('sensor.ctc_alarm_text_buffer').split(',') %}
+                    {% set w = w | int(0) %}
+                    {% for c in [w % 256, w // 256] %}
+                      {% if c == 0 %}{% set ns.done = true %}{% endif %}
+                      {% if not ns.done %}{% set ns.t = ns.t ~ '%c' | format(c) %}{% endif %}
+                    {% endfor %}
+                  {% endfor %}
+                  {{ ns.t | trim }}
+
+template:
+  - triggers:
+      - trigger: event
+        event_type: ctc_alarm_text_reset
+        id: reset
+      - trigger: event
+        event_type: ctc_alarm_text
+        id: add
+    sensor:
+      - name: CTC Alarm Text
+        unique_id: ctc_alarm_text
+        icon: mdi:alert-circle-outline
+        # State: all texts joined (max 255 chars); full list in attribute "texts".
+        state: >
+          {% set l = [] if trigger.id == 'reset'
+                     else (this.attributes.texts | default([])) + [trigger.event.data.text] %}
+          {{ (l | join(' | '))[:255] if l else 'No alarms' }}
+        attributes:
+          texts: >
+            {{ [] if trigger.id == 'reset'
+               else (this.attributes.texts | default([])) + [trigger.event.data.text] }}
+          refs: >
+            {{ [] if trigger.id == 'reset'
+               else (this.attributes.refs | default([])) + [trigger.event.data.ref | int] }}
+          updated: "{{ now().isoformat() }}"
+
+automation:
+  - id: ctc_alarm_text_refresh
+    alias: CTC Alarm Text Refresh
+    description: >
+      Re-reads the alarm/info texts whenever the number of active alarms or
+      info texts (65001) changes, including back to 0 (clears the text).
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_alarm_info_count
+        not_to:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: template
+        value_template: "{{ is_number(states('sensor.ctc_alarm_info_count')) }}"
+    actions:
+      - action: script.ctc_read_alarm_texts
+    mode: queued
+    max: 3

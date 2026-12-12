@@ -1,0 +1,106 @@
+# CTC GSi 12: decoded overview sensors (what the heat pump is doing right now).
+# Raw Modbus sensors are in modbus.yaml (hub "ctc"). The file name is the
+# package name (packages/ is loaded with !include_dir_named), so keep it unique.
+template:
+  - sensor:
+      - name: CTC Activity
+        unique_id: ctc_activity
+        icon: mdi:heat-pump
+        availability: "{{ has_value('sensor.ctc_heat_pump_status') }}"
+        # One line combining compressor status (62017), what the compressor
+        # serves (62005) and the immersion heater (62168).
+        state: >
+          {% set hp = states('sensor.ctc_heat_pump_status') | int(-1) %}
+          {% set st = states('sensor.ctc_status') | int(-1) %}
+          {% set imm = states('sensor.ctc_immersion_heater_power') | float(0) > 0 %}
+          {% if hp == 3 %}
+            {% set a = {0: 'Heating', 1: 'Hot water', 2: 'Pool'}.get(st, 'Running') %}
+          {% else %}
+            {% set a = {
+              0: 'Start delay', 1: 'Standby', 2: 'Waiting for flow', 4: 'Defrost',
+              5: 'Cooling', 6: 'Blocked', 7: 'Alarm', 8: 'Function test',
+              30: 'Not defined', 31: 'Not enabled', 32: 'Communication error',
+              33: 'Hot water'}.get(hp, 'Unknown') %}
+          {% endif %}
+          {{ a ~ (' + immersion heater' if imm else '') }}
+
+      - name: CTC Alarm Count
+        unique_id: ctc_alarm_count
+        icon: mdi:alert
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_alarm_info_count') }}"
+        # 65001: low byte = number of active alarms
+        state: "{{ states('sensor.ctc_alarm_info_count') | int(0) % 256 }}"
+
+      - name: CTC Info Count
+        unique_id: ctc_info_count
+        icon: mdi:information-outline
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_alarm_info_count') }}"
+        # 65001: high byte = number of active information texts
+        state: "{{ states('sensor.ctc_alarm_info_count') | int(0) // 256 }}"
+
+      - name: CTC Compressor Utilization 24h
+        unique_id: ctc_compressor_utilization_24h
+        icon: mdi:chart-donut
+        unit_of_measurement: "%"
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_compressor_runtime_24h') }}"
+        state: "{{ (states('sensor.ctc_compressor_runtime_24h') | float(0) / 1440 * 100) | round(0) }}"
+
+      - name: CTC Flow Above Setpoint
+        unique_id: ctc_flow_above_setpoint
+        icon: mdi:thermometer-chevron-up
+        unit_of_measurement: °C
+        state_class: measurement
+        # Primary flow minus its setpoint. The degree minute counter integrates
+        # this every minute: negative = heat deficit, the compressor starts at
+        # "CTC Start Degree Minutes".
+        availability: >
+          {{ has_value('sensor.ctc_primary_flow_temperature')
+             and has_value('sensor.ctc_primary_flow_temperature_setpoint') }}
+        state: >
+          {{ (states('sensor.ctc_primary_flow_temperature') | float
+              - states('sensor.ctc_primary_flow_temperature_setpoint') | float) | round(1) }}
+
+      - name: CTC Display Software
+        unique_id: ctc_display_software
+        icon: mdi:chip
+        availability: "{{ has_value('sensor.ctc_display_software_version') }}"
+        # "626,2019" (month*100+day, year) -> 2019-06-26
+        state: >
+          {% set p = states('sensor.ctc_display_software_version').split(',') %}
+          {% if p | count == 2 %}
+            {{ '%s-%02d-%02d' | format(p[1] | int, (p[0] | int) // 100, (p[0] | int) % 100) }}
+          {% else %}
+            {{ p[0] }}
+          {% endif %}
+
+  - binary_sensor:
+      - name: CTC Alarm
+        unique_id: ctc_alarm
+        device_class: problem
+        availability: "{{ has_value('sensor.ctc_alarm_info_count') }}"
+        state: "{{ states('sensor.ctc_alarm_info_count') | int(0) % 256 > 0 }}"
+
+      - name: CTC Hot Water Charging
+        unique_id: ctc_hot_water_charging
+        icon: mdi:water-boiler
+        availability: "{{ has_value('sensor.ctc_heat_pump_status') and has_value('sensor.ctc_status') }}"
+        state: >
+          {{ states('sensor.ctc_heat_pump_status') | int(0) == 3
+             and states('sensor.ctc_status') | int(-1) == 1 }}
+
+      - name: CTC Immersion Heater Active
+        unique_id: ctc_immersion_heater_active
+        device_class: heat
+        availability: "{{ has_value('sensor.ctc_immersion_heater_power') }}"
+        state: "{{ states('sensor.ctc_immersion_heater_power') | float(0) > 0 }}"
+
+      - name: CTC Heating Off
+        unique_id: ctc_heating_off
+        icon: mdi:radiator-off
+        # Heating system 1 status (62246) 0 = heating off, e.g. summer mode
+        # (outdoor above "CTC Heating Off Outdoor Temperature") or mode Off.
+        availability: "{{ has_value('sensor.ctc_heating_system_status') }}"
+        state: "{{ states('sensor.ctc_heating_system_status') | int(-1) == 0 }}"

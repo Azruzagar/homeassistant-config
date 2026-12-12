@@ -1,0 +1,74 @@
+automation:
+  - id: "1738088253795"
+    alias: Set CTC Vacation Days
+    description: Writes the number of days until the vacation date to the CTC Modbus register.
+    triggers:
+      - trigger: state
+        entity_id: sensor.days_difference
+        not_to:
+          - unavailable
+          - unknown
+    # Never write to the heat pump unless the day count is a real number.
+    conditions:
+      - condition: template
+        value_template: "{{ is_number(states('sensor.days_difference')) }}"
+    actions:
+      - action: modbus.write_register
+        data:
+          hub: ctc
+          address: 61508
+          slave: 1
+          value: "{{ states('sensor.days_difference') | int(0) }}"
+    mode: single
+
+  - id: "1739710735848"
+    alias: Update CTC Inclination via Modbus
+    description: Writes the inclination input_number value to Modbus after a short debounce delay.
+    triggers:
+      - trigger: state
+        entity_id: input_number.ctc_inclination
+        for: "00:00:02"
+    # Only write a real number, and only when it differs from what the heat pump reports
+    # (compared in register units, value x 10). Skips the echo write after the sync automation.
+    # If the sensor is unavailable, the write still goes through.
+    conditions:
+      - condition: template
+        value_template: >
+          {% set new = states('input_number.ctc_inclination') %}
+          {% set cur = states('sensor.ctc_inclination') %}
+          {{ is_number(new) and (not is_number(cur)
+             or (new | float * 10) | round(0) | int != (cur | float * 10) | round(0) | int) }}
+    actions:
+      - action: modbus.write_register
+        data:
+          hub: ctc
+          unit: 1
+          address: 61513
+          value: "{{ (states('input_number.ctc_inclination') | float(0) * 10) | int }}"
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.ctc_inclination
+    mode: single
+
+  - id: "1739712665644"
+    alias: Synka CTC Inclination Sensor till Input Number
+    description: Keeps the input_number in sync when the Modbus sensor value changes externally.
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_inclination
+        not_to:
+          - unavailable
+          - unknown
+    # Only sync real numbers. Syncing a fallback 0 would make "Update CTC Inclination
+    # via Modbus" write 0 to the heat pump's inclination register.
+    conditions:
+      - condition: template
+        value_template: "{{ is_number(states('sensor.ctc_inclination')) }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.ctc_inclination
+        data:
+          value: "{{ states('sensor.ctc_inclination') | float(0) }}"
+    mode: single

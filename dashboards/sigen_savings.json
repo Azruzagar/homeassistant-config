@@ -1,0 +1,989 @@
+{
+ "type": "lovelace/config/save",
+ "url_path": "dashboard-sparande",
+ "config": {
+  "title": "Sparande",
+  "views": [
+   {
+    "title": "Översikt",
+    "path": "oversikt",
+    "icon": "mdi:piggy-bank",
+    "type": "sections",
+    "max_columns": 4,
+    "sections": [
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Just nu",
+        "heading_style": "title",
+        "icon": "mdi:flash"
+       },
+       {
+        "type": "tile",
+        "entity": "sensor.sigen_savings_rate",
+        "name": "Sparar just nu",
+        "icon": "mdi:piggy-bank-outline",
+        "color": "green",
+        "vertical": true
+       },
+       {
+        "type": "tile",
+        "entity": "sensor.elpris_inkl_allt",
+        "name": "Elpris inkl. allt",
+        "icon": "mdi:cash",
+        "color": "blue",
+        "vertical": true
+       },
+       {
+        "type": "tile",
+        "entity": "sensor.sigen_plant_battery_state_of_charge",
+        "name": "Batteri",
+        "icon": "mdi:battery-high",
+        "color": "green",
+        "vertical": true
+       },
+       {
+        "type": "tile",
+        "entity": "sensor.sigen_savings_battery_avg_cost",
+        "name": "Batteriets snittkostnad",
+        "icon": "mdi:cash-multiple",
+        "color": "orange",
+        "vertical": true
+       },
+       {
+        "type": "custom:button-card",
+        "entity": "sensor.sigen_savings_rate",
+        "show_icon": false,
+        "show_name": false,
+        "show_state": false,
+        "tap_action": {
+         "action": "more-info"
+        },
+        "grid_options": {
+         "columns": "full"
+        },
+        "styles": {
+         "card": [
+          {
+           "padding": "16px"
+          }
+         ],
+         "grid": [
+          {
+           "grid-template-areas": "\"title\" \"flows\""
+          },
+          {
+           "grid-template-columns": "1fr"
+          },
+          {
+           "row-gap": "8px"
+          }
+         ],
+         "custom_fields": {
+          "title": [
+           {
+            "justify-self": "start"
+           },
+           {
+            "font-size": "14px"
+           },
+           {
+            "font-weight": 600
+           },
+           {
+            "opacity": 0.8
+           }
+          ]
+         }
+        },
+        "custom_fields": {
+         "title": "Vart tar energin vägen? (kW)",
+         "flows": "[[[\n  const a = entity.attributes;\n  const rows = [\n    ['Sol → hus', a.pv_to_house_kw, '#F6B93B'],\n    ['Sol → batteri', a.pv_to_battery_kw, '#F6B93B'],\n    ['Sol → nät', a.pv_to_grid_kw, '#9B59B6'],\n    ['Nät → hus', a.grid_to_house_kw, '#5B8DEF'],\n    ['Nät → batteri', a.grid_to_battery_kw, '#5B8DEF'],\n    ['Batteri → hus', a.battery_to_house_kw, '#2ECC71'],\n    ['Batteri → nät', a.battery_to_grid_kw, '#9B59B6'],\n  ];\n  const max = Math.max(0.5, ...rows.map(r => Number(r[1]) || 0));\n  return rows.map(r => {\n    const v = Number(r[1]) || 0;\n    return `<div style=\"display:flex;align-items:center;gap:10px;margin:7px 0\">\n      <div style=\"width:104px;font-size:13px;opacity:.85\">${r[0]}</div>\n      <div style=\"flex:1;height:10px;border-radius:5px;background:var(--divider-color);overflow:hidden\">\n        <div style=\"width:${(100 * v / max).toFixed(1)}%;height:100%;border-radius:5px;background:${r[2]}\"></div>\n      </div>\n      <div style=\"width:64px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px\">${v.toFixed(2)} kW</div>\n    </div>`;\n  }).join('');\n]]]\n"
+        }
+       },
+       {
+        "type": "custom:button-card",
+        "entity": "sensor.sigen_savings_rate",
+        "show_icon": false,
+        "show_name": false,
+        "show_state": false,
+        "tap_action": {
+         "action": "more-info"
+        },
+        "grid_options": {
+         "columns": "full"
+        },
+        "styles": {
+         "card": [
+          {
+           "padding": "16px"
+          }
+         ],
+         "grid": [
+          {
+           "grid-template-areas": "\"title\" \"bar\" \"legend\""
+          },
+          {
+           "grid-template-columns": "1fr"
+          },
+          {
+           "row-gap": "8px"
+          }
+         ],
+         "custom_fields": {
+          "title": [
+           {
+            "justify-self": "start"
+           },
+           {
+            "font-size": "14px"
+           },
+           {
+            "font-weight": 600
+           },
+           {
+            "opacity": 0.8
+           }
+          ]
+         }
+        },
+        "custom_fields": {
+         "title": "Så laddas batteriet just nu",
+         "bar": "[[[\n  const a = entity.attributes;\n  const gridPct = a.charge_from_grid_pct;\n  if (gridPct === null || gridPct === undefined)\n    return '<div style=\"opacity:.6;font-size:13px\">Batteriet laddas inte just nu</div>';\n  const sunPct = 100 - gridPct;\n  return `<div style=\"display:flex;height:16px;border-radius:8px;overflow:hidden;background:var(--divider-color)\">\n    <div style=\"width:${sunPct}%;background:#F6B93B\"></div>\n    <div style=\"width:${gridPct}%;background:#5B8DEF\"></div>\n  </div>`;\n]]]\n",
+         "legend": "[[[\n  const a = entity.attributes;\n  const gridPct = a.charge_from_grid_pct;\n  if (gridPct === null || gridPct === undefined) return '';\n  const kw = (Number(a.grid_to_battery_kw) || 0) + (Number(a.pv_to_battery_kw) || 0);\n  return `<div style=\"display:flex;justify-content:space-between;font-size:13px\">\n    <span><b style=\"color:#F6B93B\">●</b> Sol ${(100 - gridPct).toFixed(0)} %</span>\n    <span>${kw.toFixed(2)} kW in</span>\n    <span><b style=\"color:#5B8DEF\">●</b> Nät ${gridPct.toFixed(0)} %</span>\n  </div>`;\n]]]\n"
+        }
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Idag",
+        "heading_style": "title",
+        "icon": "mdi:calendar-today"
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_total",
+        "name": "Sparat totalt",
+        "icon": "mdi:piggy-bank",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_pv_direct",
+        "name": "Sol direkt till huset",
+        "icon": "mdi:solar-power",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_battery_net",
+        "name": "Batteri (efter laddkostnad)",
+        "icon": "mdi:home-battery",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_export_revenue",
+        "name": "Såld el",
+        "icon": "mdi:cash-plus",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_charge_cost",
+        "name": "Köpt el till batteriet",
+        "icon": "mdi:battery-charging",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_purchase_cost",
+        "name": "Elköp totalt",
+        "icon": "mdi:transmission-tower-export",
+        "period": {
+         "calendar": {
+          "period": "day"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Den här månaden",
+        "heading_style": "title",
+        "icon": "mdi:calendar-month"
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_total",
+        "name": "Sparat totalt",
+        "icon": "mdi:piggy-bank",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_pv_direct",
+        "name": "Sol direkt till huset",
+        "icon": "mdi:solar-power",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_battery_net",
+        "name": "Batteri (efter laddkostnad)",
+        "icon": "mdi:home-battery",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_export_revenue",
+        "name": "Såld el",
+        "icon": "mdi:cash-plus",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_charge_cost",
+        "name": "Köpt el till batteriet",
+        "icon": "mdi:battery-charging",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_purchase_cost",
+        "name": "Elköp totalt",
+        "icon": "mdi:transmission-tower-export",
+        "period": {
+         "calendar": {
+          "period": "month"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Det här året",
+        "heading_style": "title",
+        "icon": "mdi:calendar"
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_total",
+        "name": "Sparat totalt",
+        "icon": "mdi:piggy-bank",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_pv_direct",
+        "name": "Sol direkt till huset",
+        "icon": "mdi:solar-power",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_value_battery_net",
+        "name": "Batteri (efter laddkostnad)",
+        "icon": "mdi:home-battery",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_export_revenue",
+        "name": "Såld el",
+        "icon": "mdi:cash-plus",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_charge_cost",
+        "name": "Köpt el till batteriet",
+        "icon": "mdi:battery-charging",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       },
+       {
+        "type": "statistic",
+        "entity": "sensor.sigen_savings_grid_purchase_cost",
+        "name": "Elköp totalt",
+        "icon": "mdi:transmission-tower-export",
+        "period": {
+         "calendar": {
+          "period": "year"
+         }
+        },
+        "stat_type": "change",
+        "grid_options": {
+         "columns": "full"
+        }
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "column_span": 2,
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Senaste 24 timmarna",
+        "heading_style": "title",
+        "icon": "mdi:chart-areaspline"
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Så laddas batteriet (kW)",
+         "show_states": false
+        },
+        "graph_span": "24h",
+        "chart_type": "line",
+        "stacked": true,
+        "apex_config": {
+         "chart": {
+          "stacked": true,
+          "height": 230
+         },
+         "fill": {
+          "type": "solid",
+          "opacity": 0.7
+         },
+         "stroke": {
+          "width": 1
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "yaxis": {
+          "decimalsInFloat": 1
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.sigen_savings_rate",
+          "attribute": "grid_to_battery_kw",
+          "name": "Från nät",
+          "type": "area",
+          "color": "#5B8DEF",
+          "curve": "stepline",
+          "group_by": {
+           "func": "avg",
+           "duration": "5min"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_rate",
+          "attribute": "pv_to_battery_kw",
+          "name": "Från sol",
+          "type": "area",
+          "color": "#F6B93B",
+          "curve": "stepline",
+          "group_by": {
+           "func": "avg",
+           "duration": "5min"
+          }
+         }
+        ]
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Så drivs huset (kW)",
+         "show_states": false
+        },
+        "graph_span": "24h",
+        "chart_type": "line",
+        "stacked": true,
+        "apex_config": {
+         "chart": {
+          "stacked": true,
+          "height": 230
+         },
+         "fill": {
+          "type": "solid",
+          "opacity": 0.7
+         },
+         "stroke": {
+          "width": 1
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "yaxis": {
+          "decimalsInFloat": 1
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.sigen_savings_rate",
+          "attribute": "grid_to_house_kw",
+          "name": "Nät",
+          "type": "area",
+          "color": "#5B8DEF",
+          "curve": "stepline",
+          "group_by": {
+           "func": "avg",
+           "duration": "5min"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_rate",
+          "attribute": "battery_to_house_kw",
+          "name": "Batteri",
+          "type": "area",
+          "color": "#2ECC71",
+          "curve": "stepline",
+          "group_by": {
+           "func": "avg",
+           "duration": "5min"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_rate",
+          "attribute": "pv_to_house_kw",
+          "name": "Sol",
+          "type": "area",
+          "color": "#F6B93B",
+          "curve": "stepline",
+          "group_by": {
+           "func": "avg",
+           "duration": "5min"
+          }
+         }
+        ]
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Elpris och batteriets snittkostnad (SEK/kWh)",
+         "show_states": false
+        },
+        "graph_span": "48h",
+        "span": {
+         "end": "hour"
+        },
+        "chart_type": "line",
+        "apex_config": {
+         "chart": {
+          "height": 230
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "yaxis": {
+          "decimalsInFloat": 2
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.elpris_inkl_allt",
+          "name": "Elpris (köp)",
+          "color": "#5B8DEF",
+          "curve": "stepline",
+          "stroke_width": 2,
+          "group_by": {
+           "func": "avg",
+           "duration": "15min"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_avg_cost",
+          "name": "Batteriets snittkostnad",
+          "color": "#E67E22",
+          "curve": "smooth",
+          "stroke_width": 2,
+          "group_by": {
+           "func": "avg",
+           "duration": "15min"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "column_span": 2,
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Dag för dag",
+        "heading_style": "title",
+        "icon": "mdi:chart-bar"
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Sparande per dag (SEK)",
+         "show_states": false
+        },
+        "graph_span": "30d",
+        "span": {
+         "end": "day"
+        },
+        "chart_type": "line",
+        "stacked": true,
+        "apex_config": {
+         "chart": {
+          "stacked": true,
+          "height": 260
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "plotOptions": {
+          "bar": {
+           "columnWidth": "70%"
+          }
+         },
+         "yaxis": {
+          "decimalsInFloat": 0
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.sigen_savings_value_pv_direct",
+          "name": "Sol direkt",
+          "type": "column",
+          "color": "#F6B93B",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_value_battery_net",
+          "name": "Batteri (efter laddkostnad)",
+          "type": "column",
+          "color": "#2ECC71",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_export_revenue",
+          "name": "Såld el",
+          "type": "column",
+          "color": "#9B59B6",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         }
+        ]
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Hur batteriet laddats (kWh per dag)",
+         "show_states": false
+        },
+        "graph_span": "30d",
+        "span": {
+         "end": "day"
+        },
+        "chart_type": "line",
+        "stacked": true,
+        "apex_config": {
+         "chart": {
+          "stacked": true,
+          "height": 260
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "plotOptions": {
+          "bar": {
+           "columnWidth": "70%"
+          }
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.sigen_savings_grid_to_battery",
+          "name": "Från nät",
+          "type": "column",
+          "color": "#5B8DEF",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_pv_to_battery",
+          "name": "Från sol",
+          "type": "column",
+          "color": "#F6B93B",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         }
+        ]
+       },
+       {
+        "type": "custom:apexcharts-card",
+        "header": {
+         "show": true,
+         "title": "Vad husets el kommer från (kWh per dag)",
+         "show_states": false
+        },
+        "graph_span": "30d",
+        "span": {
+         "end": "day"
+        },
+        "chart_type": "line",
+        "stacked": true,
+        "apex_config": {
+         "chart": {
+          "stacked": true,
+          "height": 260
+         },
+         "legend": {
+          "position": "bottom"
+         },
+         "plotOptions": {
+          "bar": {
+           "columnWidth": "70%"
+          }
+         }
+        },
+        "series": [
+         {
+          "entity": "sensor.sigen_savings_grid_to_house",
+          "name": "Nät",
+          "type": "column",
+          "color": "#5B8DEF",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_to_house",
+          "name": "Batteri",
+          "type": "column",
+          "color": "#2ECC71",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         },
+         {
+          "entity": "sensor.sigen_savings_pv_to_house",
+          "name": "Sol",
+          "type": "column",
+          "color": "#F6B93B",
+          "statistics": {
+           "type": "change",
+           "period": "day",
+           "align": "start"
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "title": "Så räknas det",
+    "path": "detaljer",
+    "icon": "mdi:information-outline",
+    "type": "sections",
+    "max_columns": 3,
+    "sections": [
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Batteriet just nu",
+        "heading_style": "title",
+        "icon": "mdi:battery-heart-variant"
+       },
+       {
+        "type": "entities",
+        "show_header_toggle": false,
+        "entities": [
+         {
+          "entity": "sensor.sigen_plant_battery_state_of_charge",
+          "name": "Laddnivå"
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_stored_energy",
+          "name": "Lagrad energi"
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_inventory_cost",
+          "name": "Inköpskostnad för lagrad energi"
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_avg_cost",
+          "name": "Snittkostnad per kWh"
+         },
+         {
+          "entity": "input_number.sigen_savings_seed_cost",
+          "name": "Startkostnad (används bara vid första start)"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Totalt sedan start",
+        "heading_style": "title",
+        "icon": "mdi:sigma"
+       },
+       {
+        "type": "entities",
+        "show_header_toggle": false,
+        "entities": [
+         {
+          "entity": "sensor.sigen_savings_total",
+          "name": "Sparat totalt"
+         },
+         {
+          "entity": "sensor.sigen_savings_value_pv_direct",
+          "name": "Sol direkt till huset"
+         },
+         {
+          "entity": "sensor.sigen_savings_value_battery_gross",
+          "name": "Batteri → hus (värde före laddkostnad)"
+         },
+         {
+          "entity": "sensor.sigen_savings_value_battery_net",
+          "name": "Batteri → hus (efter laddkostnad)"
+         },
+         {
+          "entity": "sensor.sigen_savings_export_revenue",
+          "name": "Såld el"
+         },
+         {
+          "entity": "sensor.sigen_savings_grid_charge_cost",
+          "name": "Köpt el till batteriet"
+         },
+         {
+          "entity": "sensor.sigen_savings_baseline_cost",
+          "name": "Huset hade kostat utan sol/batteri"
+         },
+         {
+          "entity": "sensor.sigen_savings_grid_purchase_cost",
+          "name": "Faktiskt elköp"
+         }
+        ]
+       },
+       {
+        "type": "entities",
+        "show_header_toggle": false,
+        "title": "Energi (kWh)",
+        "entities": [
+         {
+          "entity": "sensor.sigen_savings_pv_to_house",
+          "name": "Sol → hus"
+         },
+         {
+          "entity": "sensor.sigen_savings_pv_to_battery",
+          "name": "Sol → batteri"
+         },
+         {
+          "entity": "sensor.sigen_savings_pv_to_grid",
+          "name": "Sol → nät"
+         },
+         {
+          "entity": "sensor.sigen_savings_grid_to_house",
+          "name": "Nät → hus"
+         },
+         {
+          "entity": "sensor.sigen_savings_grid_to_battery",
+          "name": "Nät → batteri"
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_to_house",
+          "name": "Batteri → hus"
+         },
+         {
+          "entity": "sensor.sigen_savings_battery_to_grid",
+          "name": "Batteri → nät"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "grid",
+      "cards": [
+       {
+        "type": "heading",
+        "heading": "Så fungerar beräkningen",
+        "heading_style": "title",
+        "icon": "mdi:calculator-variant"
+       },
+       {
+        "type": "markdown",
+        "content": "**Fördelning.** Sol, nät och batteri är källor; huset, batteriladdning och export är\nmottagare. Varje mottagare får samma mix av källorna. Om solen ger 0,9 kW, nätet 2,35 kW\noch huset förbrukar 2,35 kW medan batteriet laddar 0,9 kW, är mixen 28 % sol / 72 % nät.\nHuset får då 0,65 kW sol + 1,70 kW nät, och batteriet 0,25 kW sol + 0,65 kW nät.\nDet går inte att veta vilka elektroner som tar vilken väg, så mixen är den neutrala\nfördelningen. Valet påverkar inte totalsumman över tid.\n\n**Batteriets kostnad.** Batteriet bokförs med rullande snittkostnad per kWh.\nNätel in kostar importpriset (spot + skatt, avgifter, moms), solel kostar 0 kr.\nNär batteriet laddas ur sparar du *importpriset just då minus snittkostnaden*.\nLaddförluster läggs på batteriets kostnad.\n\n**Sparat totalt** = sol direkt × importpris + batteri (efter laddkostnad) + såld el.\n\n**Obs.** Sparandet bokförs när energin används, inte när batteriet laddas. Om batteriet\nladdats nattetid och inte hunnit tömmas syns kostnaden som *inköpskostnad för lagrad\nenergi* ovan, och inte som minus i dagens siffra.\n"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

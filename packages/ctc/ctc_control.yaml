@@ -1,0 +1,54 @@
+# CTC GSi 12: UI controls that write to the heat pump.
+# The modbus integration has no number/select platform, so these are template
+# entities. They show the value the pump reports and write only when changed
+# in the UI. Writable registers (holding, FC16, HA address = BMS register):
+#   61500 Hot water mode: 0 Economy, 1 Normal, 2 Comfort, 3 Customized
+#   61517 Heating system 1: curve adjustment (signed, 0.1 °C)
+template:
+  - select:
+      - name: CTC Hot Water Mode
+        unique_id: ctc_hot_water_mode_select
+        icon: mdi:water-boiler
+        availability: "{{ has_value('sensor.ctc_hotwater_mode') }}"
+        options: "{{ ['Economy', 'Normal', 'Comfort', 'Customized'] }}"
+        state: >
+          {{ {0: 'Economy', 1: 'Normal', 2: 'Comfort', 3: 'Customized'}
+             .get(states('sensor.ctc_hotwater_mode') | int(-1)) }}
+        select_option:
+          - action: modbus.write_register
+            data:
+              hub: ctc
+              slave: 1
+              address: 61500
+              value: "{{ ['Economy', 'Normal', 'Comfort', 'Customized'].index(option) }}"
+          - delay: "00:00:02"
+          - action: homeassistant.update_entity
+            target:
+              entity_id:
+                - sensor.ctc_hotwater_mode
+                - sensor.ctc_hotwater_stop_temperature
+
+  - number:
+      - name: CTC Heating Curve Adjustment
+        unique_id: ctc_heating_curve_adjustment_number
+        icon: mdi:chart-bell-curve-cumulative
+        unit_of_measurement: °C
+        availability: "{{ has_value('sensor.ctc_heating_curve_adjustment') }}"
+        state: "{{ states('sensor.ctc_heating_curve_adjustment') | float(0) }}"
+        min: -10
+        max: 10
+        step: 0.5
+        set_value:
+          - action: modbus.write_register
+            data:
+              hub: ctc
+              slave: 1
+              address: 61517
+              # signed 0.1 °C -> unsigned 16-bit register value
+              value: "{{ ((value | float * 10) | round(0) | int) % 65536 }}"
+          - delay: "00:00:02"
+          - action: homeassistant.update_entity
+            target:
+              entity_id:
+                - sensor.ctc_heating_curve_adjustment
+                - sensor.ctc_primary_flow_temperature_setpoint

@@ -1,0 +1,489 @@
+# SpotNav-vakt: checks that SpotNav's heat control behaves on the CTC GSi 12.
+#
+# SpotNav (3.1.0b4) steers through "Kurvjustering" on number.ctc_heating_curve_adjustment,
+# i.e. holding register 61517, a STORED setting (EEPROM) in the pump. SpotNav does not know
+# this home-made modbus package as a CTC (it only detects ctc_bms / ctc_ecozenith), so it
+# treats the number as a generic NIBE-like stored offset. From its source (heat/paths.py,
+# heat/relay_control.py) it should:
+#   - lower 2 °C from the home value (1 °C when it is below -5 °C outdoors), raise 1 °C,
+#     never more than 3 °C from the home value, whole steps only
+#   - hold a lowering or a raise at most 3 h in a row (raises at most 6 h a day)
+#   - write at most 24 times a day, a new move at most every 15 min
+#   - put the home value back at HA stop and at the next start
+# The checks below watch the pump side, so they also work while "Styr värmen" is Av
+# (then the curve should not move at all, apart from your own changes).
+#
+# Home value ("grundläge"): learnt automatically, the curve value after it has stood still
+# for 6 h (SpotNav never holds longer than 3 h); not relearnt while "Värme borta" is on. Running "SpotNav-vakt: daglig rapport" by
+# hand sends the report now: use it as a test.
+
+counter:
+  spotnav_watch_stored_writes:
+    name: SpotNav-vakt lagrade skrivningar
+    icon: mdi:counter
+    step: 1
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ctc_heating_curve_adjustment
+        for: "06:00:00"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+      # Fills in a first value even if the curve never moves (shadow mode) and the pump
+      # had not answered yet at start.
+      - trigger: time_pattern
+        minutes: /30
+    sensor:
+      - name: SpotNav-vakt kurvjustering grundläge
+        unique_id: spotnav_watch_curve_baseline
+        icon: mdi:chart-bell-curve-cumulative
+        unit_of_measurement: °C
+        state: >
+          {% set cur = states('sensor.ctc_heating_curve_adjustment') %}
+          {% set away = is_state('switch.el_hemma_varme_borta', 'on') %}
+          {% if trigger.platform == 'state' and is_number(cur) and not (away and is_number(this.state)) %}{{ cur | float }}
+          {% elif is_number(this.state) %}{{ this.state | float }}
+          {% elif is_number(cur) %}{{ cur | float }}
+          {% else %}unknown{% endif %}
+
+  # binary_sensor.ctc_compressor_running without its Modbus dropouts: on -> unavailable -> on
+  # is no new start (443 RTU timeouts so far), so the start counts below stay honest.
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.ctc_compressor_running
+        to:
+          - "on"
+          - "off"
+    binary_sensor:
+      - name: SpotNav-vakt kompressor går
+        unique_id: spotnav_watch_compressor_steady
+        icon: mdi:heat-pump
+        state: "{{ trigger.to_state.state == 'on' }}"
+
+  - binary_sensor:
+      - name: SpotNav-vakt kurva sänkt
+        unique_id: spotnav_watch_curve_lowered
+        icon: mdi:arrow-down-bold
+        availability: >
+          {{ is_number(states('sensor.ctc_heating_curve_adjustment'))
+             and is_number(states('sensor.spotnav_vakt_kurvjustering_grundlage')) }}
+        state: >
+          {{ states('sensor.ctc_heating_curve_adjustment') | float
+             < states('sensor.spotnav_vakt_kurvjustering_grundlage') | float - 0.05 }}
+      - name: SpotNav-vakt kurva höjd
+        unique_id: spotnav_watch_curve_raised
+        icon: mdi:arrow-up-bold
+        availability: >
+          {{ is_number(states('sensor.ctc_heating_curve_adjustment'))
+             and is_number(states('sensor.spotnav_vakt_kurvjustering_grundlage')) }}
+        state: >
+          {{ states('sensor.ctc_heating_curve_adjustment') | float
+             > states('sensor.spotnav_vakt_kurvjustering_grundlage') | float + 0.05 }}
+
+sensor:
+  - platform: history_stats
+    name: SpotNav-vakt tid sänkt 24h
+    unique_id: spotnav_watch_lowered_24h
+    entity_id: binary_sensor.spotnav_vakt_kurva_sankt
+    state: "on"
+    type: time
+    start: "{{ now() - timedelta(hours=24) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: SpotNav-vakt tid höjd 24h
+    unique_id: spotnav_watch_raised_24h
+    entity_id: binary_sensor.spotnav_vakt_kurva_hojd
+    state: "on"
+    type: time
+    start: "{{ now() - timedelta(hours=24) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: SpotNav-vakt kompressorstarter 1h
+    unique_id: spotnav_watch_compressor_starts_1h
+    entity_id: binary_sensor.spotnav_vakt_kompressor_gar
+    state: "on"
+    type: count
+    start: "{{ now() - timedelta(hours=1) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: SpotNav-vakt kompressorstarter 24h
+    unique_id: spotnav_watch_compressor_starts_24h
+    entity_id: binary_sensor.spotnav_vakt_kompressor_gar
+    state: "on"
+    type: count
+    start: "{{ now() - timedelta(hours=24) }}"
+    end: "{{ now() }}"
+  - platform: statistics
+    name: SpotNav-vakt lägsta inomhustemp 24h
+    unique_id: spotnav_watch_room_min_24h
+    entity_id: sensor.ctc_current_room_temp
+    state_characteristic: value_min
+    max_age:
+      hours: 24
+    sampling_size: 5000
+  - platform: statistics
+    name: SpotNav-vakt lägsta varmvatten 24h
+    unique_id: spotnav_watch_hotwater_min_24h
+    entity_id: sensor.ctc_boiler_upper_temperature
+    state_characteristic: value_min
+    max_age:
+      hours: 24
+    sampling_size: 5000
+  - platform: statistics
+    name: SpotNav-vakt elpatron kWh 24h
+    unique_id: spotnav_watch_immersion_kwh_24h
+    entity_id: sensor.ctc_immersion_heater_energy
+    state_characteristic: change
+    max_age:
+      hours: 24
+    keep_last_sample: true
+    sampling_size: 5000
+
+script:
+  spotnav_watch_notify:
+    alias: SpotNav-vakt notis
+    description: Persistent notification + phone, and Discord when discord is true.
+    mode: queued
+    max: 10
+    fields:
+      key:
+        description: notification_id suffix
+      title:
+        description: Title
+      message:
+        description: Message
+      discord:
+        description: Also send to Discord
+        default: false
+    sequence:
+      - action: persistent_notification.create
+        data:
+          notification_id: "spotnav_watch_{{ key }}"
+          title: "{{ title }}"
+          message: "{{ message }}"
+      - action: notify.mobile_app_your_phone
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+      - if:
+          - condition: template
+            value_template: "{{ discord | default(false) | bool }}"
+        then:
+          - action: notify.homeassistant_disc
+            data:
+              message: "{{ title }}: {{ message }}"
+              target:
+                - "1243473625852416061"
+                - "618428862493098004"
+
+automation:
+  # --- Writes to stored settings (EEPROM) -------------------------------------------------
+  - id: spotnav_watch_stored_writes
+    alias: "SpotNav-vakt: lagrade skrivningar"
+    description: >
+      Counts changes of the pump's stored settings (curve adjustment 61517, which SpotNav
+      steers, room setpoint 61509, extra hot water 61503 and hot water mode 61500). Warns once
+      when more than 24 since the daily report (SpotNav's own cap is 24 a day).
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_heating_curve_adjustment
+        id: value
+      - trigger: state
+        entity_id: sensor.ctc_hotwater_mode
+        id: value
+      - trigger: state
+        entity_id: climate.ctc_gsi_12
+        attribute: temperature
+        id: setpoint
+      - trigger: state
+        entity_id: switch.ctc_ehw_1hr
+        to: "on"
+        id: ehw
+    conditions:
+      - condition: template
+        value_template: >
+          {% set f, t = trigger.from_state, trigger.to_state %}
+          {% set bad = ['unknown', 'unavailable'] %}
+          {% if f is none or t is none or f.state in bad or t.state in bad %}false
+          {% elif trigger.id == 'setpoint' %}
+            {{ is_number(f.attributes.get('temperature')) and is_number(t.attributes.get('temperature'))
+               and f.attributes.get('temperature') != t.attributes.get('temperature') }}
+          {% else %}{{ f.state != t.state }}{% endif %}
+    actions:
+      - action: counter.increment
+        target:
+          entity_id: counter.spotnav_watch_stored_writes
+      - if:
+          - condition: numeric_state
+            entity_id: counter.spotnav_watch_stored_writes
+            above: 24
+            below: 26
+        then:
+          - action: script.spotnav_watch_notify
+            data:
+              key: writes
+              discord: true
+              title: "SpotNav-vakt: för många skrivningar"
+              message: >
+                {{ states('counter.spotnav_watch_stored_writes') }} ändringar av lagrade
+                inställningar i värmepumpen sedan kl 07 (SpotNav ska göra högst 24 per dygn).
+                Senast: {{ trigger.to_state.name }}. Det sliter på pumpens EEPROM; stäng av
+                "Styr värmen" i SpotNav om det fortsätter.
+    mode: queued
+    max: 10
+
+  # --- Curve adjustment: odd values ----------------------------------------------------------
+  - id: spotnav_watch_curve_unexpected
+    alias: "SpotNav-vakt: oväntad kurvjustering"
+    description: >
+      Warns when the curve adjustment moves to a value SpotNav should never pick: not a
+      whole degree from the home value, more than 3 °C down or 1 °C up, a deep lowering when
+      it is below -5 °C outdoors, a lowering in the cheap hours or a raise in the dear hours.
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_heating_curve_adjustment
+    conditions:
+      - condition: template
+        value_template: >
+          {{ trigger.from_state is not none and is_number(trigger.from_state.state)
+             and is_number(trigger.to_state.state)
+             and trigger.from_state.state != trigger.to_state.state
+             and is_number(states('sensor.spotnav_vakt_kurvjustering_grundlage')) }}
+      - condition: template
+        value_template: "{{ problems | string | trim | length > 0 }}"
+    variables:
+      problems: >
+        {% set base = states('sensor.spotnav_vakt_kurvjustering_grundlage') | float(0) %}
+        {% set old = trigger.from_state.state | float(0) if trigger.from_state else 0 %}
+        {% set new = trigger.to_state.state | float(0) if trigger.to_state else 0 %}
+        {% set d = (new - base) | round(1) %}
+        {% set away = is_state('switch.el_hemma_varme_borta', 'on') %}
+        {% set out = states('sensor.ctc_outdoor_temperature') | float(0) %}
+        {% set p = namespace(l=[]) %}
+        {% if d != d | round(0) %}{% set p.l = p.l + ['inte hela grader från grundläget (' ~ d ~ ' °C)'] %}{% endif %}
+        {% if d < -3 %}{% set p.l = p.l + ['mer än 3 °C under grundläget (' ~ d ~ ' °C)'] %}{% endif %}
+        {% if d > 1 %}{% set p.l = p.l + ['mer än 1 °C över grundläget (+' ~ d ~ ' °C)'] %}{% endif %}
+        {% if not away and out < -5 and d < -1 %}{% set p.l = p.l + ['sänkt ' ~ d ~ ' °C fast det är ' ~ out ~ ' °C ute (ska vara högst -1 under -5 °C)'] %}{% endif %}
+        {% if new < old and new < base and is_state('binary_sensor.electricity_price_se3_billigt_nu', 'on') %}{% set p.l = p.l + ['sänkt under en av dygnets billigaste timmar'] %}{% endif %}
+        {% if new > old and new > base and is_state('binary_sensor.electricity_price_se3_dyrt_nu', 'on') %}{% set p.l = p.l + ['höjd under en av dygnets dyraste timmar'] %}{% endif %}
+        {{ p.l | join('; ') }}
+    actions:
+      - action: script.spotnav_watch_notify
+        data:
+          key: curve_unexpected
+          title: "SpotNav-vakt: oväntad kurvjustering"
+          message: >
+            Kurvjusteringen ändrades {{ trigger.from_state.state }} → {{ trigger.to_state.state }} °C
+            (grundläge {{ states('sensor.spotnav_vakt_kurvjustering_grundlage') }} °C,
+            elpris {{ states('sensor.electricity_price_se3_elpris_nu') }} kr/kWh):
+            {{ problems }}.
+    mode: queued
+    max: 5
+
+  # --- Curve adjustment: held too long ------------------------------------------------------
+  - id: spotnav_watch_curve_held
+    alias: "SpotNav-vakt: kurvjustering ligger kvar"
+    description: >
+      Warns when the curve has been lowered or raised for more than 3 h 15 min in a row
+      (SpotNav holds at most 3 h), and when it is not back at the home value 15 min after
+      a Home Assistant start (SpotNav should restore it at start).
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.spotnav_vakt_kurva_sankt
+        to: "on"
+        for: "03:15:00"
+        id: lowered
+      - trigger: state
+        entity_id: binary_sensor.spotnav_vakt_kurva_hojd
+        to: "on"
+        for: "03:15:00"
+        id: raised
+      - trigger: homeassistant
+        event: start
+        id: start
+    conditions:
+      # Away mode may hold a lowering for days on purpose.
+      - condition: state
+        entity_id: switch.el_hemma_varme_borta
+        state: "off"
+    actions:
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          - delay: "00:15:00"
+      # At top level, not inside then: a condition there only ends the then-block and the
+      # notification below would still be sent. For the 3 h 15 min triggers it is true anyway.
+      - condition: template
+        value_template: >
+          {{ is_state('binary_sensor.spotnav_vakt_kurva_sankt', 'on')
+             or is_state('binary_sensor.spotnav_vakt_kurva_hojd', 'on') }}
+      - action: script.spotnav_watch_notify
+        data:
+          key: curve_held
+          title: "SpotNav-vakt: kurvjusteringen ligger kvar"
+          message: >
+            {% if trigger.id == 'start' %}15 min efter omstart av Home Assistant{% else %}I mer än 3 h{% endif %}
+            är kurvjusteringen {{ states('sensor.ctc_heating_curve_adjustment') }} °C, grundläget är
+            {{ states('sensor.spotnav_vakt_kurvjustering_grundlage') }} °C. SpotNav ska inte hålla
+            en ändring så länge. Kolla SpotNav-kortet, eller ställ tillbaka
+            "CTC Heating Curve Adjustment" för hand.
+    mode: single
+
+  # --- Comfort and backup heat --------------------------------------------------------------
+  - id: spotnav_watch_comfort
+    alias: "SpotNav-vakt: komfort och elpatron"
+    description: >
+      Warns when the house gets cold (room below 18.5 °C for 30 min, not in away mode),
+      degree minutes run far below the start value (below -400 for 10 min, normally down to
+      about -250), the immersion heater runs for 20 min, hot water (upper tank) stays below
+      38 °C for 45 min, or the compressor starts more than 4 times in an hour.
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.ctc_current_room_temp
+        below: 18.5
+        for: "00:30:00"
+        id: room
+      - trigger: numeric_state
+        entity_id: sensor.ctc_degree_minutes
+        below: -400
+        for: "00:10:00"
+        id: dm
+      - trigger: state
+        entity_id: binary_sensor.ctc_immersion_heater_active
+        to: "on"
+        for: "00:20:00"
+        id: immersion
+      - trigger: numeric_state
+        entity_id: sensor.ctc_boiler_upper_temperature
+        below: 38
+        for: "00:45:00"
+        id: hotwater
+      - trigger: numeric_state
+        entity_id: sensor.spotnav_vakt_kompressorstarter_1h
+        above: 4
+        id: cycling
+    conditions:
+      - condition: not
+        conditions:
+          - condition: and
+            conditions:
+              - condition: trigger
+                id: room
+              - condition: state
+                entity_id: switch.el_hemma_varme_borta
+                state: "on"
+    actions:
+      - variables:
+          curve: >
+            Kurvjustering {{ states('sensor.ctc_heating_curve_adjustment') }} °C
+            (grundläge {{ states('sensor.spotnav_vakt_kurvjustering_grundlage') }}),
+            ute {{ states('sensor.ctc_outdoor_temperature') }} °C,
+            driftläge {{ states('sensor.ctc_activity') }}.
+          texts:
+            room: >
+              Inomhus {{ states('sensor.ctc_current_room_temp') }} °C, under 18,5 °C i 30 min.
+            dm: >
+              Gradminuter {{ states('sensor.ctc_degree_minutes') }} (start vid
+              {{ states('sensor.ctc_start_degree_minutes') }}): pumpen ligger långt efter.
+            immersion: >
+              Elpatronen har gått i 20 min
+              ({{ states('sensor.ctc_immersion_heater_power') }} kW). Den har inte gått alls
+              senaste veckan före SpotNav.
+            hotwater: >
+              Varmvattnet (övre) är {{ states('sensor.ctc_boiler_upper_temperature') }} °C,
+              under 38 °C i 45 min.
+            cycling: >
+              Kompressorn har startat {{ states('sensor.spotnav_vakt_kompressorstarter_1h') }}
+              gånger senaste timmen (kortcykling).
+      - action: script.spotnav_watch_notify
+        data:
+          key: "comfort_{{ trigger.id }}"
+          discord: "{{ trigger.id in ['room', 'immersion'] }}"
+          title: "SpotNav-vakt: {{ {'room': 'kallt inne', 'dm': 'gradminuter', 'immersion': 'elpatronen går', 'hotwater': 'lite varmvatten', 'cycling': 'kortcykling'}[trigger.id] }}"
+          message: "{{ texts[trigger.id] }} {{ curve }}"
+    mode: queued
+    max: 5
+
+  # --- SpotNav itself -----------------------------------------------------------------------
+  - id: spotnav_watch_health
+    alias: "SpotNav-vakt: SpotNav fungerar"
+    description: >
+      Warns when SpotNav's price sensor has been unavailable or unknown for 15 min, and
+      (at most once an hour) when SpotNav logs an error.
+    triggers:
+      - trigger: state
+        entity_id: sensor.electricity_price_se3_elpris_nu
+        to:
+          - unavailable
+          - unknown
+        for: "00:15:00"
+        id: price
+      - trigger: event
+        event_type: system_log_event
+        event_data:
+          level: ERROR
+        id: log
+    conditions:
+      - condition: template
+        value_template: >
+          {% if trigger.id == 'log' %}
+            {{ (trigger.event.data.name | default('')).startswith('custom_components.spotnav')
+               and (this.attributes.last_triggered is none
+                    or now() - this.attributes.last_triggered > timedelta(hours=1)) }}
+          {% else %}true{% endif %}
+    actions:
+      - action: script.spotnav_watch_notify
+        data:
+          key: "health_{{ trigger.id }}"
+          title: "SpotNav-vakt: SpotNav har problem"
+          message: >
+            {% if trigger.id == 'price' %}SpotNavs elpris (SE3) har varit
+            {{ states('sensor.electricity_price_se3_elpris_nu') }} i 15 min: SpotNav planerar
+            utan pris.{% else %}SpotNav loggar fel: {{ (trigger.event.data.message | default(['?']))[0][:300] }}
+            ({{ trigger.event.data.name }}).{% endif %}
+    mode: single
+
+  # --- Daily report -------------------------------------------------------------------------
+  - id: spotnav_watch_daily_report
+    alias: "SpotNav-vakt: daglig rapport"
+    description: >
+      Every morning at 07:00: the last 24 h of what SpotNav did to the pump and how the
+      house fared; resets the write counter. Run it by hand to get the report now (test).
+    triggers:
+      - trigger: time
+        at: "07:00:00"
+    conditions: []
+    actions:
+      - variables:
+          lowered: "{{ states('sensor.spotnav_vakt_tid_sankt_24h') | float(0) }}"
+          raised: "{{ states('sensor.spotnav_vakt_tid_hojd_24h') | float(0) }}"
+          message: >
+            Senaste dygnet: {{ states('counter.spotnav_watch_stored_writes') }} lagrade skrivningar
+            (max 24). Kurvan sänkt {{ lowered | round(1) }} h, höjd {{ raised | round(1) }} h
+            (grundläge {{ states('sensor.spotnav_vakt_kurvjustering_grundlage') }} °C, nu
+            {{ states('sensor.ctc_heating_curve_adjustment') }} °C).
+            Lägst inne {{ states('sensor.spotnav_vakt_lagsta_inomhustemp_24h') }} °C,
+            lägst varmvatten {{ states('sensor.spotnav_vakt_lagsta_varmvatten_24h') }} °C,
+            elpatron {{ states('sensor.spotnav_vakt_elpatron_kwh_24h') }} kWh,
+            {{ states('sensor.spotnav_vakt_kompressorstarter_24h') }} kompressorstarter.
+      - action: persistent_notification.create
+        data:
+          notification_id: spotnav_watch_daily
+          title: SpotNav-vakt, dygnet
+          message: "{{ message }}"
+      - action: notify.mobile_app_your_phone
+        data:
+          title: SpotNav-vakt, dygnet
+          message: "{{ message }}"
+      - if:
+          - condition: template
+            value_template: "{{ trigger is defined and trigger.platform == 'time' }}"
+        then:
+          - action: counter.reset
+            target:
+              entity_id: counter.spotnav_watch_stored_writes
+    mode: single

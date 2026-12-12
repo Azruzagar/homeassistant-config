@@ -1,0 +1,182 @@
+# CTC GSi 12: notify when the heat pump raises an alarm.
+# Same channels as the P1 reader alarm: persistent notification, phone and Discord.
+# The alarm texts come from sensor.ctc_alarm_text (ctc_alarm_text.yaml), which
+# script.ctc_read_alarm_texts fills when the alarm/info count changes.
+# Only alarms (refs < 10000) are sent; info texts like "Värme från" are not.
+# Running the automation manually sends a TEST message.
+
+automation:
+  - id: ctc_alarm_notify
+    alias: CTC Alarm Notify
+    description: >
+      Notifies (persistent notification, phone, Discord) when the number of
+      active CTC alarms increases, with the alarm texts. Clears the persistent
+      notification and sends a short message when all alarms are gone.
+      Running it manually sends a test message.
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_alarm_count
+        not_from:
+          - unavailable
+          - unknown
+        not_to:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - choose:
+          - alias: More alarms than before
+            conditions:
+              - condition: template
+                value_template: >
+                  {{ trigger is defined and trigger.platform == 'state'
+                     and trigger.to_state.state | int(0) > trigger.from_state.state | int(0) }}
+            sequence:
+              # Give script.ctc_read_alarm_texts time to fetch the texts: wait for
+              # it to start (reset updates the sensor), then ~2 s per alarm (max 10).
+              - wait_template: >
+                  {{ state_attr('sensor.ctc_alarm_text', 'updated') is not none
+                     and as_datetime(state_attr('sensor.ctc_alarm_text', 'updated'))
+                         > trigger.to_state.last_changed }}
+                timeout: "00:01:00"
+              - delay: "00:00:25"
+              - variables:
+                  alarms: >
+                    {% set t = state_attr('sensor.ctc_alarm_text', 'texts') or [] %}
+                    {% set r = state_attr('sensor.ctc_alarm_text', 'refs') or [] %}
+                    {% set ns = namespace(a=[]) %}
+                    {% for i in range([t | count, r | count] | min) %}
+                      {% if r[i] | int(0) < 10000 %}{% set ns.a = ns.a + [t[i]] %}{% endif %}
+                    {% endfor %}
+                    {{ ns.a }}
+                  message: >
+                    Värmepumpen larmar ({{ states('sensor.ctc_alarm_count') }} aktiva):
+                    {{ alarms | join(', ') if alarms else 'larmtexten kunde inte läsas' }}.
+                    Driftläge: {{ states('sensor.ctc_activity') }}.
+              - action: persistent_notification.create
+                data:
+                  notification_id: ctc_alarm
+                  title: Värmepumpen larmar
+                  message: "{{ message }}"
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Värmepumpen larmar
+                  message: "{{ message }}"
+              - action: notify.homeassistant_disc
+                data:
+                  message: "{{ message }}"
+                  target:
+                    - "1243473625852416061"
+                    - "618428862493098004"
+          - alias: All alarms gone
+            conditions:
+              - condition: template
+                value_template: >
+                  {{ trigger is defined and trigger.platform == 'state'
+                     and trigger.to_state.state | int(-1) == 0
+                     and trigger.from_state.state | int(0) > 0 }}
+            sequence:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: ctc_alarm
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Värmepumpen
+                  message: Larmet har upphört, inga aktiva larm.
+        default:
+          # Fewer (but not zero) alarms: nothing. Manual run: test message.
+          - if:
+              - condition: template
+                value_template: "{{ trigger is not defined or trigger.platform is none }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  notification_id: ctc_alarm_test
+                  title: "CTC-larm: test"
+                  message: >
+                    TEST (manuell körning): så här ser ett larm från värmepumpen ut.
+                    Just nu: {{ states('sensor.ctc_alarm_count') }} aktiva larm,
+                    larmtext "{{ states('sensor.ctc_alarm_text') }}",
+                    driftläge {{ states('sensor.ctc_activity') }}.
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: "CTC-larm: test"
+                  message: "TEST (manuell körning): värmepumpens larmnotis fungerar."
+              - action: notify.homeassistant_disc
+                data:
+                  message: "TEST (manuell körning): värmepumpens larmnotis fungerar."
+                  target:
+                    - "1243473625852416061"
+                    - "618428862493098004"
+    mode: queued
+    max: 3
+
+  - id: ctc_communication_lost
+    alias: CTC Communication Lost
+    description: >
+      Notifies (persistent notification, phone, Discord) when HA has had no
+      Modbus contact with the heat pump for 10 minutes (sensor.ctc_heat_pump_status
+      unavailable, polled every 30 s), and again when contact is back.
+      The message tells whether the ESP bridge (192.168.1.57) itself is offline
+      or whether the bridge is up but the pump does not answer on RS485.
+    triggers:
+      - trigger: state
+        entity_id: sensor.ctc_heat_pump_status
+        to: unavailable
+        for: "00:10:00"
+        id: lost
+      - trigger: state
+        entity_id: sensor.ctc_heat_pump_status
+        from: unavailable
+        id: back
+    conditions: []
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: lost
+            sequence:
+              - variables:
+                  message: >
+                    Ingen kontakt med värmepumpen sedan
+                    {{ as_local(states.sensor.ctc_heat_pump_status.last_changed).strftime('%H:%M') }}.
+                    {% if has_value('sensor.ctc_modbus_bridge_esp_lk_ics_uptime') %}
+                    Modbus-bryggan (192.168.1.57) är online, men pumpen svarar inte (RS485-kabel eller pumpens display).
+                    {% else %}
+                    Modbus-bryggan (192.168.1.57) är också borta: kolla strömmen och wifi till ESP:n.
+                    {% endif %}
+              - action: persistent_notification.create
+                data:
+                  notification_id: ctc_communication_lost
+                  title: Ingen kontakt med värmepumpen
+                  message: "{{ message }}"
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Ingen kontakt med värmepumpen
+                  message: "{{ message }}"
+              - action: notify.homeassistant_disc
+                data:
+                  message: "{{ message }}"
+                  target:
+                    - "1243473625852416061"
+                    - "618428862493098004"
+          - conditions:
+              - condition: trigger
+                id: back
+              # Only after a real outage (the lost branch has fired), not short blips.
+              - condition: template
+                value_template: >
+                  {{ trigger.from_state is not none
+                     and now() - trigger.from_state.last_changed >= timedelta(minutes=10) }}
+            sequence:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: ctc_communication_lost
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Värmepumpen
+                  message: >
+                    Kontakten med värmepumpen är tillbaka (borta i
+                    {{ ((now() - trigger.from_state.last_changed).total_seconds() / 60) | round(0) | int }} min).
+    mode: queued
+    max: 3

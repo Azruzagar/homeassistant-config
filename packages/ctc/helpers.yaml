@@ -1,0 +1,13 @@
+input_number:
+  ctc_inclination:
+    name: CTC Inclination
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+
+input_datetime:
+  vacation:
+    name: Vacation Date
+    has_date: true
+    has_time: false

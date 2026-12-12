@@ -1,0 +1,230 @@
+template:
+  - sensor:
+      - name: Days Difference
+        unique_id: a1b2c3d4-0001-4000-8000-000000000001
+        # Unavailable (not 0) when the date helper is missing, so the automation won't write 0 to the CTC.
+        availability: "{{ has_value('input_datetime.vacation') }}"
+        # Days from today (local date, not UTC) until the vacation date; 0 if in the past.
+        state: >
+          {% set d = strptime(states('input_datetime.vacation'), '%Y-%m-%d', none) %}
+          {% if d is none %}
+            0
+          {% else %}
+            {{ [(d.date() - now().date()).days, 0] | max }}
+          {% endif %}
+
+      - name: CTC Current Room Temp
+        unique_id: 40f755be-b4e8-4ec8-87ba-072f393er546
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('climate.ctc_gsi_12', 'current_temperature') }}"
+
+      - name: CTC Brine Pump Status Text
+        unique_id: a1b2c3d4-0002-4000-8000-000000000001
+        state: >
+          {{ 'on' if states('sensor.ctc_brine_pump_status') | float(0) > 0 else 'off' }}
+        icon: >
+          {{ 'mdi:pump' if states('sensor.ctc_brine_pump_status') | float(0) > 0 else 'mdi:pump-off' }}
+
+      - name: CTC Heat Pump Status Text
+        unique_id: a1b2c3d4-0003-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0':  'Compressor Off Start Delay',
+            '1':  'Compressor Off Ready To Start',
+            '2':  'Compressor Wait Until Flow',
+            '3':  'Compressor On Heating',
+            '4':  'Defrost Active',
+            '5':  'Compressor On Cooling',
+            '6':  'Compressor Off Blocked',
+            '7':  'Compressor Off Alarm',
+            '8':  'Function Test',
+            '30': 'HP not defined',
+            '31': 'Compressor not enabled',
+            '32': 'Communication error',
+            '33': 'Charge dhw'
+          } %}
+          {% set state = states('sensor.ctc_heat_pump_status') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC Heating System Mode Text
+        unique_id: a1b2c3d4-0004-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0': 'Auto',
+            '1': 'On',
+            '2': 'Off'
+          } %}
+          {% set state = states('sensor.ctc_heating_system_mode') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC Heating System Status Text
+        unique_id: a1b2c3d4-0005-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0': 'Heating Off',
+            '1': 'Vacation',
+            '2': 'Night Reduction',
+            '3': 'Normal'
+          } %}
+          {% set state = states('sensor.ctc_heating_system_status') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC Hot Water Mode Text
+        unique_id: a1b2c3d4-0006-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0': 'Economy',
+            '1': 'Normal',
+            '2': 'Comfort',
+            '3': 'Customised'
+          } %}
+          {% set state = states('sensor.ctc_hotwater_mode') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC HP Blocked Text
+        unique_id: a1b2c3d4-0007-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0': 'Blocked',
+            '1': 'Allowed'
+          } %}
+          {% set state = states('sensor.ctc_hp_blocked') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC Status Text
+        unique_id: a1b2c3d4-0008-4000-8000-000000000001
+        state: >
+          {% set mapper = {
+            '0': 'Heat system',
+            '1': 'Hot Water',
+            '2': 'Pool',
+            '3': 'Off'
+          } %}
+          {% set state = states('sensor.ctc_status') %}
+          {{ mapper.get(state, 'Unknown') }}
+
+      - name: CTC Primary Flow Temperature Min Text
+        unique_id: a1b2c3d4-0009-4000-8000-000000000001
+        state: >
+          {% if states('sensor.ctc_primary_flow_temperature_min') | float(0) == 14 %}
+            OFF
+          {% else %}
+            {{ states('sensor.ctc_primary_flow_temperature_min') }}
+          {% endif %}
+
+      - name: CTC Return Flow Temperature Preserved
+        unique_id: a1b2c3d4-0010-4000-8000-000000000001
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state_class: measurement
+        # Keeps the last valid return temperature while the pump charges hot
+        # water (the Modbus sensor is then unavailable: register value -9999).
+        state: >
+          {% set val = states('sensor.ctc_return_flow_temperature') %}
+          {% if is_number(val) %}
+            {{ val | float }}
+          {% elif this.state | is_number %}
+            {{ this.state }}
+          {% else %}
+            {{ none }}
+          {% endif %}
+
+      - name: CTC Hotwater Capacity Preserved
+        unique_id: a1b2c3d4-0011-4000-8000-000000000001
+        unit_of_measurement: "%"
+        state: >
+          {% set val = states('sensor.ctc_hotwater_capacity') %}
+          {% if is_number(val) and val | float < 200 %}
+            {{ val | float }}
+          {% elif this.state | is_number %}
+            {{ this.state }}
+          {% else %}
+            {{ none }}
+          {% endif %}
+
+      - name: CTC Flow Temperature Delta
+        unique_id: E4E9BB32-B025-4711-B7EC-1A3E03353A6C
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: >
+          {% set preserved = states('sensor.ctc_return_flow_temperature_preserved') | float(0) %}
+          {% set flow = states('sensor.ctc_primary_flow_temperature') | float(0) %}
+          {% if preserved == 0 %}
+            0
+          {% else %}
+            {{ (flow - preserved)|round(1) }}
+          {% endif %}
+
+      # Flow delta
+      - name: CTC Flow Delta
+        unit_of_measurement: °C
+        device_class: temperature
+        availability: >
+          {{ has_value('sensor.ctc_primary_flow_temperature')
+             and has_value('sensor.ctc_return_flow_temperature') }}
+        state: >
+          {% set flow = states('sensor.ctc_primary_flow_temperature')|float(0) %}
+          {% set ret = states('sensor.ctc_return_flow_temperature')|float(0) %}
+          {{ (flow - ret)|round(1) }}
+
+      # Brine delta
+      - name: CTC Brine Delta
+        unit_of_measurement: °C
+        device_class: temperature
+        state: >
+          {% set brine_in = states('sensor.ctc_heat_pump_brine_temperature_in')|float(0) %}
+          {% set brine_out = states('sensor.ctc_heat_pump_brine_temperature_out')|float(0) %}
+          {{ (brine_in - brine_out)|round(1) }}
+
+      - name: CTC Temperature Lift
+        unit_of_measurement: °C
+        icon: mdi:thermometer-chevron-up
+        state: >
+          {% set flow = states('sensor.ctc_heat_pump_flow_temperature')|float(0) %}
+          {% set brine = states('sensor.ctc_heat_pump_brine_temperature_in')|float(0) %}
+          {{ (flow - brine) | round(1) }}
+
+      - name: CTC Estimated COP
+        unique_id: ctc_estimated_cop
+        unit_of_measurement: COP
+        icon: mdi:heat-pump
+        # Carnot-fraction model: COP = eta * Th / (Th - Tc), using the refrigerant circuit's
+        # own temperatures (condenser ~ HP flow + 2 K, evaporator ~ brine out - 3 K).
+        # eta = 0.5 is a typical ground-source figure (gives ~3.5 at B0/W38); tune it so that
+        # sensor.ctc_heat_output_estimate matches a known heat figure if one becomes available.
+        # 0 while the compressor is not running (status 3 = heating).
+        availability: >
+          {{ has_value('sensor.ctc_heat_pump_flow_temperature')
+             and has_value('sensor.ctc_heat_pump_brine_temperature_out')
+             and has_value('sensor.ctc_heat_pump_status') }}
+        state: >
+          {% if states('sensor.ctc_heat_pump_status') | int(0) != 3 %}
+            0
+          {% else %}
+            {% set th = states('sensor.ctc_heat_pump_flow_temperature') | float(0) + 2 + 273.15 %}
+            {% set tc = states('sensor.ctc_heat_pump_brine_temperature_out') | float(0) - 3 + 273.15 %}
+            {% if th > tc %}
+              {{ ([0.5 * th / (th - tc), 7] | min) | round(2) }}
+            {% else %}
+              0
+            {% endif %}
+          {% endif %}
+
+      - name: CTC Heat Output Estimate
+        unique_id: ctc_heat_output_estimate
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_estimated_cop') and has_value('sensor.ctc_compressor_power_estimate') }}"
+        state: >
+          {{ (states('sensor.ctc_estimated_cop') | float(0)
+              * states('sensor.ctc_compressor_power_estimate') | float(0)) | round(0) }}
+
+  - binary_sensor:
+      - name: CTC Compressor Running
+        unique_id: ctc_compressor_running
+        availability: "{{ has_value('sensor.ctc_heat_pump_status') }}"
+        state: >
+          {{ states('sensor.ctc_heat_pump_status')|int(0) == 3 }}

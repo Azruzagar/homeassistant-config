@@ -1,0 +1,13 @@
+homeassistant:
+  customize:
+    sensor.garage_energy_usage:
+      last_reset: "2021-07-30T00:00:00+00:00"
+    sensor.garage_power_usage:
+      last_reset: "2021-07-30T00:00:00+00:00"
+
+sensor:
+  - platform: integration
+    source: sensor.power_sum
+    name: Garage
+    unit_prefix: k
+    round: 2

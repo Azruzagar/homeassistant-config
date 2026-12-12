@@ -1,0 +1,47 @@
+# Configure a default setup of Home Assistant (frontend, api, etc)
+default_config:
+
+# Text to speech
+tts:
+  - platform: google_translate
+
+group: !include groups.yaml
+automation: !include automations.yaml
+script: !include scripts.yaml
+
+homeassistant:
+  packages: !include_dir_named packages
+  customize:
+    # Add an entry for each entity that you want to overwrite.
+    sensor.house_energy_used:
+      friendly_name: Huset
+    light.bankbelysning:
+      min_color_temp_kelvin: 1800
+      max_color_temp_kelvin: 4000
+
+template: !include_dir_merge_list templates/
+
+panel_custom:
+  - name: Supervisor
+    url_path: hassio/system
+    sidebar_title: Supervisor
+    sidebar_icon: mdi:home-assistant
+    module_url: /local/panel-redirect.js
+
+sensor:
+  - platform: integration
+    source: sensor.main_house_power
+    name: house_energy_used
+    unit_prefix: k
+    round: 2
+  - platform: integration
+    source: sensor.smart_plug_car_heater_effekt
+    name: smart_plug_car_heater_energy_spent
+    unit_prefix: k
+    round: 2
+
+shell_command:
+  push_updates_to_github: bash push-updates.sh
+
+system_log:
+  fire_event: true

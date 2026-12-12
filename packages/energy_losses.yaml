@@ -1,0 +1,60 @@
+# Sigenergy - conversion losses / meter mismatch, shown as its own "device" in the energy dashboard
+#
+# Why: the energy dashboard computes total consumption from energy counters (P1 import/export + inverter
+# PV, charge and discharge). That total agrees with sensor.sigen_plant_total_load_consumption (within
+# ~0.05 kWh/h) but is ~0.3 kW higher than sensor.sigen_plant_consumed_power added up over time
+# (2026-11-27 00-16: 56.8 vs 52.2 kWh). The difference is most likely conversion losses (inferred, no
+# independent meter), and without this sensor it ends up in the dashboard's untracked consumption.
+#
+# Losses = delta(load energy counter) - delta(integral of consumed power), accumulated every 5 minutes.
+# Single intervals can be slightly negative (counter resolution, timing); they are kept so the sum is
+# not biased. After a gap (restart, unavailable source) the interval is skipped and only re-baselined.
+
+sensor:
+  - platform: integration
+    source: sensor.sigen_plant_consumed_power  # kW, so no unit_prefix: result is kWh
+    name: Sigen Consumed Energy Integrated
+    unique_id: sigen_consumed_energy_integrated
+    unit_time: h
+    method: left
+    round: 3
+    max_sub_interval:
+      minutes: 1
+
+template:
+  - trigger:
+      - trigger: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: template
+        value_template: >
+          {{ has_value('sensor.sigen_plant_total_load_consumption')
+             and has_value('sensor.sigen_consumed_energy_integrated') }}
+    action:
+      - variables:
+          # kWh; the Sigen counter is reported in MWh
+          counter: >
+            {% set e = 'sensor.sigen_plant_total_load_consumption' %}
+            {{ states(e) | float * (1000 if state_attr(e, 'unit_of_measurement') == 'MWh' else 1) }}
+          integral: "{{ states('sensor.sigen_consumed_energy_integrated') | float }}"
+          ts: "{{ now().timestamp() }}"
+    sensor:
+      - name: Sigen Energy Losses
+        unique_id: sigen_energy_losses
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total
+        state: >
+          {% set total = this.state | float(0) %}
+          {% set dt = ts - this.attributes.get('last_ts', 0) %}
+          {% set dc = counter - this.attributes.get('last_counter', counter) %}
+          {% set di = integral - this.attributes.get('last_integral', integral) %}
+          {% if 0 < dt <= 900 and 0 <= dc <= 8 and 0 <= di <= 8 %}
+            {{ (total + dc - di) | round(3) }}
+          {% else %}
+            {{ total }}
+          {% endif %}
+        attributes:
+          last_ts: "{{ ts }}"
+          last_counter: "{{ counter }}"
+          last_integral: "{{ integral }}"

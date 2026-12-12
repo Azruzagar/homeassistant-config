@@ -1,0 +1,51 @@
+# Estimated power/energy of the sauna radiator (house phase L3, "house A").
+# The radiator is unmetered: a thermostat cycles it ~15 s on / ~25 s off at ~0.75-0.8 kW.
+# Method: house-only phase C = Sigen phase C (kW, house+garage) minus the garage SDM630 L3 (W).
+# The radiator is the amount that phase sits above its own recent minimum (3 min), if the step is
+# radiator-sized (450-1050 W). Larger steps (oven ~2.4 kW etc.) are ignored, so the estimate reads
+# low while such a load is on or while the radiator is on continuously for >3 min (heat-up).
+# Validated 2026-11-23 on history: ~270 W average during normal cycling, 0 W with the breaker off.
+# Phase mapping: see memory/electrical-topology (Sigen C == SDM630 L3).
+
+template:
+  - sensor:
+      - name: House Phase C Power
+        unique_id: 5d2e8a71-4c3b-4f0e-9a16-2b7c1d9e0f01
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.sigen_plant_phase_c_active_power') and has_value('sensor.power_l3') }}
+        state: >
+          {{ (states('sensor.sigen_plant_phase_c_active_power') | float * 1000
+              - states('sensor.power_l3') | float) | round(0) }}
+
+      - name: Sauna Radiator Power
+        unique_id: 5d2e8a71-4c3b-4f0e-9a16-2b7c1d9e0f02
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.house_phase_c_power') and has_value('sensor.house_phase_c_power_min_3m') }}
+        state: >
+          {% set d = states('sensor.house_phase_c_power') | float - states('sensor.house_phase_c_power_min_3m') | float %}
+          {{ d | round(0) if 450 <= d <= 1050 else 0 }}
+
+sensor:
+  - platform: statistics
+    name: House Phase C Power Min 3m
+    unique_id: 5d2e8a71-4c3b-4f0e-9a16-2b7c1d9e0f03
+    entity_id: sensor.house_phase_c_power
+    state_characteristic: value_min
+    max_age:
+      minutes: 3
+    sampling_size: 200
+
+  - platform: integration
+    source: sensor.sauna_radiator_power
+    name: Sauna Radiator Energy
+    unique_id: 5d2e8a71-4c3b-4f0e-9a16-2b7c1d9e0f04
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 3

@@ -1,0 +1,400 @@
+# LK ICS.2: decoded alarms, overview sensors and holiday/setback control.
+# Raw Modbus sensors and the hub "lk_ics" are defined in lk_ics.yaml.
+# Writable system registers (HA address, 0-based):
+#   6 = 4:00007 Holiday Counter (hours, 1-2160)
+#   7 = 4:00008 System Mode Override Set: 0 normal, 1 holiday, 2 setback
+#   zone holiday temperature = zone base + 9 (4:01010 etc.), 0.01 °C
+
+input_number:
+  lk_holiday_preheat_hours:
+    name: LK Holiday Preheat Hours
+    # Floor heating is slow: end holiday mode this many hours before the
+    # vacation return date (input_datetime.vacation, shared with the CTC).
+    min: 0
+    max: 72
+    step: 1
+    initial: 24
+    unit_of_measurement: h
+    mode: box
+    icon: mdi:timer-sand
+
+automation:
+  - id: lk_ics_clock_sync
+    alias: LK Clock Sync
+    description: >
+      Writes HA's local date and time to the LK CU (holding registers 0-4:
+      year, month, day, hour, minute) once a day. 03:30 is just after both
+      DST switches, and the trigger fires at second 0 so the minute lines up.
+      The weekday register (5) is left alone: its numbering is unconfirmed.
+    triggers:
+      - trigger: time
+        at: "03:30:00"
+    actions:
+      - action: modbus.write_register
+        data:
+          hub: lk_ics
+          slave: 1
+          address: 0
+          value: "{{ [now().year, now().month, now().day, now().hour, now().minute] }}"
+    mode: single
+
+  - id: lk_ics_alarm_notify
+    alias: LK Golvvärmelarm
+    description: >
+      Notifies (phone, Discord, persistent notification) when an LK zone, CU or
+      actuator alarm appears. Waits 30 s so alarms that arrive together (zone
+      alarm + CU "Zone error") end up in one message. A cleared alarm with others
+      remaining only updates the persistent notification; when everything is OK
+      it is dismissed and an "all clear" push is sent. Running it manually sends
+      a test message with the current status.
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.lk_kitchen_alarm
+          - sensor.lk_master_alarm
+          - sensor.lk_bedroom_2_alarm
+          - sensor.lk_cu_alarm
+          - sensor.lk_actuator_alarm
+        # Restarts and single missed Modbus reads pass through unknown/unavailable.
+        not_from: [unknown, unavailable]
+        not_to: [unknown, unavailable]
+    actions:
+      - variables:
+          is_test: "{{ trigger is not defined or trigger.platform is none }}"
+          new_alarm: "{{ not is_test and trigger.to_state.state != 'OK' }}"
+      - if: "{{ not is_test }}"
+        then:
+          - delay: "00:00:30"
+      - variables:
+          alarms: >
+            {% set ns = namespace(out=[]) %}
+            {% for e, n in [('sensor.lk_kitchen_alarm', 'Kök'), ('sensor.lk_master_alarm', 'Master'),
+                            ('sensor.lk_bedroom_2_alarm', 'Bedroom 2'), ('sensor.lk_cu_alarm', 'Central'),
+                            ('sensor.lk_actuator_alarm', 'Ställdon')] %}
+              {% if has_value(e) and states(e) != 'OK' %}{% set ns.out = ns.out + [n ~ ': ' ~ states(e)] %}{% endif %}
+            {% endfor %}
+            {{ ns.out }}
+          summary: "{{ alarms | join('; ') if alarms else 'Inga larm' }}"
+          push_data:
+            tag: lk_ics_alarm
+            clickAction: /dashboard-golvvarme/oversikt
+            url: /dashboard-golvvarme/oversikt
+      - choose:
+          - conditions: "{{ is_test }}"
+            sequence:
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: "Golvvärme: test"
+                  message: "TEST (manuell körning). Aktuell status: {{ summary }}"
+                  data: "{{ push_data }}"
+              - action: notify.homeassistant_disc
+                data:
+                  message: "Golvvärme TEST (manuell körning). Aktuell status: {{ summary }}"
+                  target:
+                    - "1243473625852416061"
+                    - "618428862493098004"
+          - conditions: "{{ alarms | count > 0 }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  notification_id: lk_ics_alarm
+                  title: Golvvärmelarm
+                  message: >
+                    {% for a in alarms %}- {{ a }}
+                    {% endfor %}
+                    Se dashboarden Golvvärme.
+              - if: "{{ new_alarm }}"
+                then:
+                  - action: notify.mobile_app_your_phone
+                    data:
+                      title: Golvvärmelarm
+                      message: "{{ summary }}"
+                      data: "{{ push_data }}"
+                  - action: notify.homeassistant_disc
+                    data:
+                      message: "Golvvärmelarm: {{ summary }}"
+                      target:
+                        - "1243473625852416061"
+                        - "618428862493098004"
+        default:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: lk_ics_alarm
+          - action: notify.mobile_app_your_phone
+            data:
+              title: Golvvärme
+              message: Alla larm är åtgärdade.
+              data: "{{ push_data }}"
+    mode: single
+    # Further alarm changes during the 30 s wait are covered by the summary.
+    max_exceeded: silent
+
+script:
+  lk_holiday_until_return:
+    alias: LK Holiday Until Return Date
+    description: >
+      Puts the LK floor heating in holiday mode until the vacation return date
+      (input_datetime.vacation) minus the preheat hours. Writes the holiday
+      counter first, then the system mode.
+    mode: single
+    icon: mdi:airplane
+    variables:
+      hours: >
+        {% set d = strptime(states('input_datetime.vacation'), '%Y-%m-%d', none) %}
+        {% if d is none %}0{% else %}
+          {% set ret = d | as_local %}
+          {% set h = ((ret - now()).total_seconds() / 3600
+                      - states('input_number.lk_holiday_preheat_hours') | float(24)) | round(0, 'floor') | int %}
+          {{ [h, 2160] | min }}
+        {% endif %}
+    sequence:
+      # Never write a counter of 0 or less: no holiday if the date is missing or too close.
+      - condition: template
+        value_template: "{{ hours | int(0) >= 1 }}"
+      - action: modbus.write_register
+        data:
+          hub: lk_ics
+          slave: 1
+          address: 6
+          value: "{{ hours | int }}"
+      - delay: "00:00:02"
+      - action: modbus.write_register
+        data:
+          hub: lk_ics
+          slave: 1
+          address: 7
+          value: 1
+      - delay: "00:00:03"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - sensor.lk_holiday_counter
+            - sensor.lk_system_mode_status
+
+template:
+  - sensor:
+      - name: LK System Mode Text
+        unique_id: lk_system_mode_text
+        icon: mdi:home-thermometer
+        state: >
+          {{ {'0': 'Normal', '1': 'Holiday', '2': 'Setback'}.get(states('sensor.lk_system_mode_status'), 'Unknown') }}
+
+      # Average PI output of the active zones = how hard the floor heating works overall.
+      - name: LK Heat Demand
+        unique_id: lk_heat_demand
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:heating-coil
+        availability: >
+          {{ ['sensor.lk_kitchen_heat_demand', 'sensor.lk_master_heat_demand', 'sensor.lk_bedroom_2_heat_demand']
+             | select('has_value') | list | count > 0 }}
+        state: >
+          {% set v = ['sensor.lk_kitchen_heat_demand', 'sensor.lk_master_heat_demand', 'sensor.lk_bedroom_2_heat_demand']
+             | select('has_value') | map('states') | map('float') | list %}
+          {{ (v | sum / v | count) | round(0) }}
+
+      - name: LK Heating Zones
+        unique_id: lk_heating_zones
+        icon: mdi:radiator
+        state: >
+          {{ ['binary_sensor.lk_kitchen_heating', 'binary_sensor.lk_master_heating', 'binary_sensor.lk_bedroom_2_heating']
+             | select('is_state', 'on') | list | count }}
+
+      - name: LK CU Alarm
+        unique_id: lk_cu_alarm
+        icon: mdi:alert-circle-outline
+        state: >
+          {% set c = states('sensor.lk_cu_alarm_code') %}
+          {% if not is_number(c) %}unknown{% else %}
+            {% set c = c | int %}
+            {% set names = ['Actuator error', 'Zone error', 'CU communication timeout (E2)',
+                            'Actuator overcurrent (E10)', 'Duplicate network ID (E4)', 'Data logging error (E17)'] %}
+            {% set ns = namespace(out=[]) %}
+            {% for n in names %}{% if c | bitwise_and(2 ** loop.index0) %}{% set ns.out = ns.out + [n] %}{% endif %}{% endfor %}
+            {{ ns.out | join(', ') if ns.out else 'OK' }}
+          {% endif %}
+
+      - name: LK Actuator Alarm
+        unique_id: lk_actuator_alarm
+        icon: mdi:valve
+        state: >
+          {% set c = states('sensor.lk_actuator_alarm_code') %}
+          {% if not is_number(c) %}unknown{% else %}
+            {% set c = c | int %}
+            {% set kinds = {1: 'missing (E11)', 2: 'short circuit (E9)', 3: 'overload (E12)'} %}
+            {% set ns = namespace(out=[]) %}
+            {% for a in range(8) %}
+              {% set v = (c // (4 ** a)) % 4 %}
+              {% if v %}{% set ns.out = ns.out + ['Actuator ' ~ (a + 1) ~ ' ' ~ kinds[v]] %}{% endif %}
+            {% endfor %}
+            {{ ns.out | join(', ') if ns.out else 'OK' }}
+          {% endif %}
+
+      - name: LK Kitchen Alarm
+        unique_id: lk_kitchen_alarm
+        icon: mdi:thermostat
+        state: >
+          {% set c = states('sensor.lk_kitchen_alarm_code') %}
+          {% if not is_number(c) %}unknown{% else %}
+            {% set c = c | int %}
+            {% set names = ['Room sensor error (E15)', 'No contact with room unit 60 min (E1)',
+                            'Floor sensor error (E14)', 'Room unit install error', 'Hardware error (E13)',
+                            'Battery low (E16)'] %}
+            {% set ns = namespace(out=[]) %}
+            {% for n in names %}{% if c | bitwise_and(2 ** loop.index0) %}{% set ns.out = ns.out + [n] %}{% endif %}{% endfor %}
+            {{ ns.out | join(', ') if ns.out else 'OK' }}
+          {% endif %}
+
+      - name: LK Master Alarm
+        unique_id: lk_master_alarm
+        icon: mdi:thermostat
+        state: >
+          {% set c = states('sensor.lk_master_alarm_code') %}
+          {% if not is_number(c) %}unknown{% else %}
+            {% set c = c | int %}
+            {% set names = ['Room sensor error (E15)', 'No contact with room unit 60 min (E1)',
+                            'Floor sensor error (E14)', 'Room unit install error', 'Hardware error (E13)',
+                            'Battery low (E16)'] %}
+            {% set ns = namespace(out=[]) %}
+            {% for n in names %}{% if c | bitwise_and(2 ** loop.index0) %}{% set ns.out = ns.out + [n] %}{% endif %}{% endfor %}
+            {{ ns.out | join(', ') if ns.out else 'OK' }}
+          {% endif %}
+
+      - name: LK Bedroom 2 Alarm
+        unique_id: lk_bedroom_2_alarm
+        icon: mdi:thermostat
+        state: >
+          {% set c = states('sensor.lk_bedroom_2_alarm_code') %}
+          {% if not is_number(c) %}unknown{% else %}
+            {% set c = c | int %}
+            {% set names = ['Room sensor error (E15)', 'No contact with room unit 60 min (E1)',
+                            'Floor sensor error (E14)', 'Room unit install error', 'Hardware error (E13)',
+                            'Battery low (E16)'] %}
+            {% set ns = namespace(out=[]) %}
+            {% for n in names %}{% if c | bitwise_and(2 ** loop.index0) %}{% set ns.out = ns.out + [n] %}{% endif %}{% endfor %}
+            {{ ns.out | join(', ') if ns.out else 'OK' }}
+          {% endif %}
+
+  - binary_sensor:
+      # On when the CU reports any alarm for the zone. Note: with "no contact" (bit 1)
+      # the climate.kitchen temperature is the last value the CU received, i.e. stale.
+      - name: LK Kitchen Problem
+        unique_id: lk_kitchen_problem
+        device_class: problem
+        availability: "{{ is_number(states('sensor.lk_kitchen_alarm_code')) }}"
+        state: "{{ states('sensor.lk_kitchen_alarm_code') | int(0) > 0 }}"
+        attributes:
+          no_contact: "{{ states('sensor.lk_kitchen_alarm_code') | int(0) | bitwise_and(2) > 0 }}"
+          battery_low: "{{ states('sensor.lk_kitchen_alarm_code') | int(0) | bitwise_and(32) > 0 }}"
+
+      # On when the CU reports any alarm for the zone. Note: with "no contact" (bit 1)
+      # the climate.master temperature is the last value the CU received, i.e. stale.
+      - name: LK Master Problem
+        unique_id: lk_master_problem
+        device_class: problem
+        availability: "{{ is_number(states('sensor.lk_master_alarm_code')) }}"
+        state: "{{ states('sensor.lk_master_alarm_code') | int(0) > 0 }}"
+        attributes:
+          no_contact: "{{ states('sensor.lk_master_alarm_code') | int(0) | bitwise_and(2) > 0 }}"
+          battery_low: "{{ states('sensor.lk_master_alarm_code') | int(0) | bitwise_and(32) > 0 }}"
+
+      # On when the CU reports any alarm for the zone. Note: with "no contact" (bit 1)
+      # the climate.bedroom_2 temperature is the last value the CU received, i.e. stale.
+      - name: LK Bedroom 2 Problem
+        unique_id: lk_bedroom_2_problem
+        device_class: problem
+        availability: "{{ is_number(states('sensor.lk_bedroom_2_alarm_code')) }}"
+        state: "{{ states('sensor.lk_bedroom_2_alarm_code') | int(0) > 0 }}"
+        attributes:
+          no_contact: "{{ states('sensor.lk_bedroom_2_alarm_code') | int(0) | bitwise_and(2) > 0 }}"
+          battery_low: "{{ states('sensor.lk_bedroom_2_alarm_code') | int(0) | bitwise_and(32) > 0 }}"
+
+      - name: LK Problem
+        unique_id: lk_problem
+        device_class: problem
+        state: >
+          {{ ['sensor.lk_cu_alarm_code', 'sensor.lk_actuator_alarm_code']
+             | map('states') | map('int', 0) | sum > 0 }}
+
+  - select:
+      # 0 normal (zones follow their own mode), 1 holiday, 2 setback.
+      # Holiday mode uses each zone's holiday temperature and runs for the holiday counter.
+      - name: LK System Mode
+        unique_id: lk_system_mode
+        icon: mdi:home-thermometer
+        availability: "{{ is_number(states('sensor.lk_system_mode_status')) }}"
+        options: "{{ ['Normal', 'Holiday', 'Setback'] }}"
+        state: >
+          {{ {'0': 'Normal', '1': 'Holiday', '2': 'Setback'}.get(states('sensor.lk_system_mode_status'), 'Normal') }}
+        select_option:
+          - action: modbus.write_register
+            data:
+              hub: lk_ics
+              slave: 1
+              address: 7
+              value: "{{ {'Normal': 0, 'Holiday': 1, 'Setback': 2}[option] }}"
+          - delay: "00:00:03"
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.lk_system_mode_status
+
+  - number:
+      - name: LK Holiday Hours
+        unique_id: lk_holiday_hours
+        icon: mdi:airplane-clock
+        availability: "{{ is_number(states('sensor.lk_holiday_counter')) }}"
+        state: "{{ states('sensor.lk_holiday_counter') | int(0) }}"
+        min: 1
+        max: 2160
+        step: 1
+        unit_of_measurement: h
+        set_value:
+          - action: modbus.write_register
+            data:
+              hub: lk_ics
+              slave: 1
+              address: 6
+              value: "{{ value | int }}"
+          - delay: "00:00:03"
+          - action: homeassistant.update_entity
+            target:
+              entity_id: sensor.lk_holiday_counter
+
+      # Writes the same holiday temperature to all three zones; shows zone 1's value.
+      - name: LK Holiday Temperature
+        unique_id: lk_holiday_temperature
+        icon: mdi:thermometer-low
+        availability: "{{ is_number(states('sensor.lk_kitchen_holiday_temperature')) }}"
+        state: "{{ states('sensor.lk_kitchen_holiday_temperature') | float(0) }}"
+        min: 7
+        max: 25
+        step: 0.5
+        unit_of_measurement: °C
+        set_value:
+          - action: modbus.write_register
+            data:
+              hub: lk_ics
+              slave: 1
+              address: 1009    # Kitchen 4:01010
+              value: "{{ (value | float * 100) | round(0) | int }}"
+          - delay: "00:00:01"
+          - action: modbus.write_register
+            data:
+              hub: lk_ics
+              slave: 1
+              address: 1109    # Master 4:01110
+              value: "{{ (value | float * 100) | round(0) | int }}"
+          - delay: "00:00:01"
+          - action: modbus.write_register
+            data:
+              hub: lk_ics
+              slave: 1
+              address: 1209    # Bedroom 2 4:01210
+              value: "{{ (value | float * 100) | round(0) | int }}"
+          - delay: "00:00:01"
+          - action: homeassistant.update_entity
+            target:
+              entity_id:
+                - sensor.lk_kitchen_holiday_temperature
+                - sensor.lk_master_holiday_temperature
+                - sensor.lk_bedroom_2_holiday_temperature

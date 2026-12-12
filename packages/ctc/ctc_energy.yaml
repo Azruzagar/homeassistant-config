@@ -1,0 +1,40 @@
+# Estimated electrical consumption of the CTC GSi 12.
+# The unit has no power/current sensors (L1-L3 always 0), so the compressor is modelled from its speed.
+#
+# Calibration (2026-11-23): house-only load (sensor.sigen_plant_total_load_power minus the garage SDM630
+# sensor.power_sum; the heat pump is on the house side) stepped around 144 compressor speed changes
+# (10 days of history) -> ~23 W per rps, no significant offset (median 23.6, thru-origin 22.9; 22-23 also
+# when events with a changing garage load are dropped). Subtracting the garage halved the scatter.
+# Expected accuracy ~ +-15%. Replace 23 with a measured value if a power meter is ever fitted.
+# Brine/charge pumps are not included (small, partly folded into the factor).
+# The immersion heater is added from its own CTC register, which is exact.
+
+template:
+  - sensor:
+      - name: CTC Compressor Power Estimate
+        unique_id: 7c1f0b5e-3a9d-4e51-9c64-0d2a8f6b1e01
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_compressor_rpm') }}"
+        state: "{{ (states('sensor.ctc_compressor_rpm') | float(0) * 23) | round(0) }}"
+
+      - name: CTC Power Estimate
+        unique_id: 7c1f0b5e-3a9d-4e51-9c64-0d2a8f6b1e02
+        unit_of_measurement: W
+        device_class: power
+        state_class: measurement
+        availability: "{{ has_value('sensor.ctc_compressor_rpm') }}"
+        state: >
+          {{ (states('sensor.ctc_compressor_power_estimate') | float(0)
+              + states('sensor.ctc_immersion_heater_power') | float(0) * 1000) | round(0) }}
+
+sensor:
+  - platform: integration
+    source: sensor.ctc_power_estimate
+    name: CTC Energy Estimate
+    unique_id: 7c1f0b5e-3a9d-4e51-9c64-0d2a8f6b1e03
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 3

@@ -1,0 +1,131 @@
+# LK ICS.2 "Boiler" -> CTC GSi 12: turn the CTC heating on while the floor
+# heating calls for heat and the CTC itself has heating off (e.g. summer mode).
+#
+# How it works:
+#   - binary_sensor.lk_heat_call is on when the LK CU's boiler relay is active
+#     (1:00002 Global Boiler State, binary_sensor.lk_boiler) or any zone
+#     actuator is open.
+#   - When it has been on for 10 min, heating system 1 is in mode Auto (61542 = 0)
+#     and its status is "Heating off" (62246 = 0), the CTC heating mode is set to
+#     On (61542 = 1) and input_boolean.ctc_forced_on_by_lk remembers that we did it.
+#   - When the call has been off for 15 min (or the feature is turned off), the
+#     mode goes back to Auto, but only if we set it and it is still On.
+# Nothing happens in normal winter operation: then the CTC heats on its own
+# curve and the compressor follows degree minutes.
+#
+# OFF by default: turn on input_boolean.ctc_follow_lk_heat_call to enable.
+
+input_boolean:
+  ctc_follow_lk_heat_call:
+    name: CTC Follow LK Heat Call
+    icon: mdi:link-variant
+  ctc_forced_on_by_lk:
+    name: CTC Heating Forced On By LK
+    icon: mdi:radiator
+
+template:
+  - binary_sensor:
+      - name: LK Heat Call
+        unique_id: lk_heat_call
+        device_class: heat
+        state: >
+          {{ is_state('binary_sensor.lk_boiler', 'on')
+             or is_state('binary_sensor.lk_kitchen_heating', 'on')
+             or is_state('binary_sensor.lk_master_heating', 'on')
+             or is_state('binary_sensor.lk_bedroom_2_heating', 'on') }}
+
+automation:
+  - id: ctc_lk_heat_call_on
+    alias: CTC Heating On When LK Calls
+    description: >
+      Sets CTC heating system 1 to On (61542 = 1) when the LK floor heating has
+      called for heat for 10 minutes while the CTC heating is off in Auto mode.
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lk_heat_call
+        to: "on"
+        for: "00:10:00"
+      - trigger: state
+        entity_id: binary_sensor.ctc_heating_off
+        to: "on"
+      - trigger: state
+        entity_id: input_boolean.ctc_follow_lk_heat_call
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.ctc_follow_lk_heat_call
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.lk_heat_call
+        state: "on"
+        for: "00:10:00"
+      - condition: state
+        entity_id: sensor.ctc_heating_system_mode
+        state: "0"
+      - condition: state
+        entity_id: binary_sensor.ctc_heating_off
+        state: "on"
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.ctc_forced_on_by_lk
+      - action: modbus.write_register
+        data:
+          hub: ctc
+          slave: 1
+          address: 61542
+          value: 1
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - sensor.ctc_heating_system_mode
+            - sensor.ctc_heating_system_status
+    mode: single
+
+  - id: ctc_lk_heat_call_off
+    alias: CTC Heating Back To Auto When LK Stops
+    description: >
+      Puts CTC heating system 1 back to Auto (61542 = 0) when the LK heat call
+      has been off for 15 minutes or the feature is turned off, but only if
+      "CTC Heating On When LK Calls" set it to On.
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lk_heat_call
+        to: "off"
+        for: "00:15:00"
+      - trigger: state
+        entity_id: input_boolean.ctc_follow_lk_heat_call
+        to: "off"
+      # Catch a heat call that ended while HA was restarting.
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_boolean.ctc_forced_on_by_lk
+        state: "on"
+      - condition: template
+        value_template: >
+          {{ is_state('input_boolean.ctc_follow_lk_heat_call', 'off')
+             or is_state('binary_sensor.lk_heat_call', 'off') }}
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.ctc_forced_on_by_lk
+      # Someone changed the mode by hand meanwhile: leave it alone.
+      - condition: state
+        entity_id: sensor.ctc_heating_system_mode
+        state: "1"
+      - action: modbus.write_register
+        data:
+          hub: ctc
+          slave: 1
+          address: 61542
+          value: 0
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - sensor.ctc_heating_system_mode
+            - sensor.ctc_heating_system_status
+    mode: single

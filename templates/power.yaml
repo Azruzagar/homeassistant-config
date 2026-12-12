@@ -1,0 +1,22 @@
+- sensor:
+    - name: "House L1"
+      unique_id: e9215fc4-3f17-464a-8c48-076a53b0edbe
+      unit_of_measurement: "A"
+      state: "{{ states('sensor.current_phase_1') | float(0) - states('sensor.current_l1') | float(0) }}"
+    - name: "House L2"
+      unique_id: e9215fc4-3f15-464a-8c48-076a53b0edbe
+      unit_of_measurement: "A"
+      state: "{{ states('sensor.current_phase_2') | float(0) - states('sensor.current_l2') | float(0) }}"
+    - name: "House L3"
+      unique_id: e9215fc4-3f12-464a-8c48-076a53b0edbe
+      unit_of_measurement: "A"
+      state: "{{ states('sensor.current_phase_3') | float(0) - states('sensor.current_l3') | float(0) }}"
+    - name: "Elpris"
+      unique_id: e9215fc4-3f12-464a-8c48-076a53b0edtg
+      availability: "{{ has_value('sensor.nordpool') }}"
+      state: "{{ states('sensor.nordpool') | float(0) / 100 | round(2) }}"
+    - name: "Elpris_ink_moms"
+      unit_of_measurement: "SEK/kWh"
+      unique_id: e9215fc4-3f12-464a-8c48-876a53b0edtg
+      availability: "{{ has_value('sensor.nordpool_ex_moms') }}"
+      state: "{{ states('sensor.nordpool_ex_moms') | float(0) * 1.25 | round(2) }}"

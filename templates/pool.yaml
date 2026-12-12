@@ -1,0 +1,5 @@
+- sensor:
+    - name: "Pool target temp"
+      unique_id: 81bae17b-4b0e-448a-90a7-2cf9caec2434
+      unit_of_measurement: "C"
+      state: "{{ state_attr('climate.pool_heat_pump', 'temperature') | int(0) - 1 }}"
